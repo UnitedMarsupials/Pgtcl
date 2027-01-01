@@ -63,6 +63,7 @@ typedef struct Pg_resultid_s
     Tcl_Interp         *interp;
     Tcl_Command        cmd_token;
     char               *nullValueString;
+    int                binary;  /* return the values of binary columns as byte arrays */
     struct Pg_ConnectionId_s    *connid;
 } Pg_resultid;
 
@@ -84,6 +85,11 @@ typedef struct Pg_ConnectionId_s
 										 * is listening */
 	Tcl_Command cmd_token;               /* handle command token */
 	Tcl_Interp *interp;               /* save Interp info */
+	Tcl_Interp *noticeInterp;         /* where to run the notice handler, NULL
+										 * if it was never set */
+	Tcl_Obj    *noticeCommand;        /* the handler, NULL to ignore notices */
+	int         binaryPending;        /* the query sent last wants a binary
+										 * result, see pg_sendquery_params */
 	char       *nullValueString; /* null vals are returned as this, if set */
 	Pg_resultid **resultids;       /* resultids (internal storage) */
 	int			sql_count;       /* number of pg_exec, pg_select, etc, done */
@@ -120,6 +126,7 @@ extern void PgStartNotifyEventSource(Pg_ConnectionId * connid);
 extern void PgStopNotifyEventSource(Pg_ConnectionId * connid, pqbool allevents);
 extern void PgNotifyTransferEvents(Pg_ConnectionId * connid);
 extern void PgConnLossTransferEvents(Pg_ConnectionId * connid);
+extern void PgClearNoticeHandler(Pg_ConnectionId * connid);
 extern void PgNotifyInterpDelete(ClientData clientData, Tcl_Interp *interp);
 
 extern int PgConnCmd(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);

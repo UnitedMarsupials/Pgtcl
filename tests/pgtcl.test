@@ -1349,6 +1349,455 @@ test pgtcl-11.3 {using pg_exec with 4-byte unicode positional args} -body {
 
 } -result [list]
 
+#
+# Commands known from PGTCL-NG
+#
+test pgtcl-12.1 {information about the connection} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set res [pg_exec $conn "SELECT pg_backend_pid(), current_setting('server_version_num')"]
+    lassign [pg_result $res -getTuple 0] pid version
+    pg_result $res -clear
+
+    set result [list \
+	[expr {[pg_backend_pid $conn] == $pid}] \
+	[expr {[pg_server_version $conn] == $version}] \
+	[pg_parameter_status $conn integer_datetimes] \
+	[pg_parameter_status $conn no_such_parameter]]
+
+    pg_disconnect $conn
+
+    set result
+
+} -result {1 1 on {}}
+
+#
+#
+#
+test pgtcl-12.2 {pg_transaction_status} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set result [pg_transaction_status $conn]
+    foreach sql {BEGIN {SELECT no_such_column} ROLLBACK} {
+	pg_result [pg_exec $conn $sql] -clear
+	lappend result [pg_transaction_status $conn]
+    }
+    pg_sendquery $conn "SELECT 1"
+    lappend result [pg_transaction_status $conn]
+
+    pg_disconnect $conn
+
+    set result
+
+} -result {IDLE INTRANS INERROR IDLE ACTIVE}
+
+#
+#
+#
+test pgtcl-12.3 {pg_escape_literal and pg_escape_identifier} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set string "O'Reilly \\ \"\u0416\""
+    set res [pg_exec $conn "SELECT [pg_escape_literal $conn $string]
+			    AS [pg_escape_identifier $conn $string]"]
+    set result [list \
+	[pg_escape_literal $conn O'Reilly] \
+	[pg_escape_identifier $conn {"x"}] \
+	[string equal [pg_result $res -getTuple 0] [list $string]] \
+	[pg_result $res -numAttrs]]
+
+    pg_result $res -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result [list 'O''Reilly' {"""x"""} 1 1]
+
+#
+#
+#
+test pgtcl-12.4 {pg_encrypt_password} -body {
+
+    pg_encrypt_password password username
+
+} -result md55a231fcdb710d73268c4f44283487ba2
+
+#
+#
+#
+test pgtcl-12.5 {pg_describe_prepared} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    pg_result [pg_exec $conn {PREPARE ng(int4, text) AS
+	SELECT $1 AS number, $2 AS string}] -clear
+    set res [pg_describe_prepared $conn ng]
+    set result [list [pg_result $res -status] [pg_result $res -attributes] \
+	[pg_result $res -numParams] [pg_result $res -paramTypes]]
+    pg_result $res -clear
+
+    set res [pg_describe_prepared $conn no_such_statement]
+    lappend result [pg_result $res -status]
+    pg_result $res -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result {PGRES_COMMAND_OK {number string} 2 {23 25} PGRES_FATAL_ERROR}
+
+#
+#
+#
+test pgtcl-12.6 {pg_describe_cursor} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    pg_result [pg_exec $conn {BEGIN; DECLARE ng CURSOR FOR
+	SELECT 1::int4 AS number, 'x'::varchar(5) AS string}] -clear
+    set res [pg_describe_cursor $conn ng]
+    set result [list [pg_result $res -status] [pg_result $res -lxAttributes]]
+    pg_result $res -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result {PGRES_COMMAND_OK {{number 23 4 -1 0 0 0} {string 1043 -1 9 0 0 0}}}
+
+#
+#
+#
+test pgtcl-12.7 {pg_result -cmdStatus, -getNull and -errorField} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set res [pg_exec $conn {SELECT NULL AS a, '' AS b}]
+    set result [list [pg_result $res -cmdStatus] [pg_result $res -getNull 0] \
+	[catch {pg_result $res -getNull 1}]]
+    pg_result $res -clear
+
+    set res [pg_exec $conn {SELECT no_such_column}]
+    foreach field {SQLSTATE sqlstate C STATEMENT_POSITION position P HINT no_such_field} {
+	lappend result [pg_result $res -errorField $field]
+    }
+    lappend result [string equal [pg_result $res -error] [pg_result $res -errorField]]
+    pg_result $res -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result {{SELECT 1} {1 0} 1 42703 42703 42703 8 8 8 {} {} 1}
+
+#
+#
+#
+test pgtcl-12.8 {pg_exec_params with text} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set result {}
+    set sql {SELECT $1::int4 + 1 AS number, $2::text AS string}
+    foreach {types formats} {{} {} {23 25} {} {0 0} T {23 0} {TEXT TEXT}} {
+	set res [pg_exec_params $conn $sql {} $formats $types 41 "NULL \u0416"]
+	lappend result {*}[pg_result $res -list]
+	pg_result $res -clear
+    }
+
+    # No parameters at all
+    set res [pg_exec_params $conn {SELECT 5} {} {} {}]
+    lappend result [pg_result $res -list]
+    pg_result $res -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result [list {*}[lrepeat 4 42 "NULL \u0416"] 5]
+
+#
+#
+#
+test pgtcl-12.9 {pg_exec_params with binary data} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    # Every byte there is, including zero
+    set data {}
+    for {set i 0} {$i < 256} {incr i} {
+	append data [binary format c $i]
+    }
+
+    set res [pg_exec_params $conn {SELECT $1::bytea AS data, $2::int4 AS number,
+	length($1::bytea) AS length, NULL::bytea AS nothing} BINARY {BINARY TEXT} {17 23} $data 258]
+
+    set values [list [pg_result $res -getTuple 0] [pg_result $res -list] \
+	[lindex [pg_result $res -llist] 0] [dict values [dict get [pg_result $res -dict] 0]]]
+    foreach option {-tupleArray -tupleArrayWithoutNulls} {
+	unset -nocomplain row
+	set row(nothing) {}
+	pg_result $res $option 0 row
+	lappend values [list $row(data) $row(number) $row(length) {}]
+    }
+    pg_result $res -assign all
+    lappend values [list $all(0,data) $all(0,number) $all(0,length) $all(0,nothing)]
+    pg_result $res -foreach row {
+	lappend values [list $row(data) $row(number) $row(length) {}]
+    }
+    pg_result $res -clear
+    pg_disconnect $conn
+
+    set result {}
+    foreach value $values {
+	lassign $value bytes number length nothing
+	binary scan $number I number
+	binary scan $length I length
+	lappend result [string equal $bytes $data] $number $length $nothing
+    }
+
+    set result
+
+} -result [lrepeat 8 1 258 256 {}]
+
+#
+#
+#
+test pgtcl-12.10 {errors of pg_exec_params} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set result {}
+    foreach arguments {
+	{{T B} {} {} x}
+	{{} {T T} {} x}
+	{{} {} {25 25} x}
+	{{} {} oid x}
+	{{} {}}
+    } {
+	lappend result [catch {pg_exec_params $conn {SELECT $1::text} {*}$arguments}]
+    }
+    pg_disconnect $conn
+
+    set result
+
+} -result {1 1 1 1 1}
+
+#
+#
+#
+test pgtcl-12.11 {pg_sendquery_params} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set result {}
+    foreach format {B T} {
+	pg_sendquery_params $conn {SELECT $1::int4 AS number} $format {} {} 258
+	while {[set res [pg_getresult $conn]] ne ""} {
+	    lappend result [lindex [pg_result $res -list] 0]
+	    pg_result $res -clear
+	}
+    }
+    pg_disconnect $conn
+
+    set result
+
+} -result [list \x00\x00\x01\x02 258]
+
+#
+#
+#
+test pgtcl-12.12 {pg_result_callback} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set ::result {}
+    proc ::ng_callback {conn} {
+	while {[set res [pg_getresult $conn]] ne ""} {
+	    lappend ::result [pg_result $res -list]
+	    pg_result $res -clear
+	}
+	set ::done 1
+    }
+
+    set timer [after 10000 {set ::done timeout}]
+    foreach send {
+	{pg_sendquery $conn "SELECT 1"}
+	{pg_sendquery_params $conn {SELECT $1::int4} {} {} {} 2}
+    } {
+	pg_result_callback $conn [list ::ng_callback $conn]
+	# Only asynchronous queries are possible now
+	lappend ::result [catch {pg_exec $conn "SELECT 1"}]
+	eval $send
+	vwait ::done
+    }
+
+    # Neither of these must be called: one is removed, the other outlived
+    # by the connection, although its result is there already
+    pg_result_callback $conn {lappend ::result removed}
+    pg_result_callback $conn
+    pg_result [pg_exec $conn "SELECT 1"] -clear
+    pg_result_callback $conn {lappend ::result closed}
+    pg_sendquery $conn "SELECT 1"
+    after 200
+    pg_disconnect $conn
+    update
+
+    after cancel $timer
+    rename ::ng_callback {}
+
+    set ::result
+
+} -result {1 1 1 2}
+
+#
+#
+#
+test pgtcl-12.13 {notifications do not trigger pg_result_callback} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+    set other [pg::connect -connlist [array get ::conninfo]]
+
+    set ::result {}
+    set timer [after 10000 {lappend ::result timeout}]
+    proc ::ng_notified {args} {
+	lappend ::result notified
+    }
+    pg_listen $conn ng ::ng_notified
+    pg_result_callback $conn {lappend ::result callback}
+
+    pg_result [pg_exec $other "NOTIFY ng"] -clear
+    vwait ::result
+    update
+    pg_sendquery $conn "SELECT 1"
+    vwait ::result
+
+    after cancel $timer
+    pg_disconnect $other
+    pg_disconnect $conn
+    rename ::ng_notified {}
+
+    set ::result
+
+} -result {notified callback}
+
+#
+#
+#
+test pgtcl-12.14 {closing the connection with a result on the way} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    # The notification and the result arrive together. The notification is
+    # processed first, and the event for the result must be dropped then.
+    set ::result {}
+    set timer [after 10000 {lappend ::result timeout}]
+    proc ::ng_notified {args} {
+	pg_disconnect $::ng_conn
+	lappend ::result closed
+    }
+    set ::ng_conn $conn
+    pg_listen $conn ng ::ng_notified
+    pg_result_callback $conn {lappend ::result callback}
+    pg_sendquery $conn "SELECT pg_notify('ng', '')"
+    vwait ::result
+    update
+
+    after cancel $timer
+    rename ::ng_notified {}
+
+    set ::result
+
+} -result closed
+
+#
+#
+#
+test pgtcl-12.15 {pg_notice_handler} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    # An opening brace alone would break a badly quoted command
+    set text "\x7B\u0416"
+    set notice "DO \$\$BEGIN RAISE NOTICE '$text'; END\$\$"
+    set ::messages {}
+
+    set result [list [pg_notice_handler $conn]]
+    lappend result [pg_notice_handler $conn {lappend ::messages}]
+    lappend result [pg_notice_handler $conn]
+    pg_result [pg_exec $conn $notice] -clear
+
+    # Errors in the handler are ignored, and do not change the result
+    pg_notice_handler $conn {error failure}
+    set res [pg_exec $conn $notice]
+    lappend result [pg_result $res -status]
+    pg_result $res -clear
+
+    # Ignored entirely
+    pg_notice_handler $conn {}
+    lappend result [pg_notice_handler $conn]
+    pg_result [pg_exec $conn $notice] -clear
+
+    pg_disconnect $conn
+
+    lappend result [llength $::messages] \
+	[string match "*: *$text\n" [lindex $::messages 0]]
+
+} -result {{puts -nonewline stderr} {puts -nonewline stderr} {lappend ::messages} PGRES_COMMAND_OK {} 1 1}
+
+#
+#
+#
+test pgtcl-12.16 {large objects beyond two gigabytes} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    pg_result [pg_exec $conn BEGIN] -clear
+    set oid [pg_lo_creat $conn INV_READ|INV_WRITE]
+    set fd [pg_lo_open $conn $oid rw]
+
+    set result [list \
+	[pg_lo_truncate64 $conn $fd 5000000000] \
+	[pg_lo_lseek64 $conn $fd 0 SEEK_END] \
+	[pg_lo_lseek64 $conn $fd -1000000000 SEEK_CUR] \
+	[pg_lo_tell64 $conn $fd] \
+	[catch {pg_lo_lseek64 $conn $fd 0 SEEK_NOWHERE}] \
+	[catch {pg_lo_lseek64 $conn $fd -1 SEEK_SET}]]
+
+    pg_result [pg_exec $conn ROLLBACK] -clear
+    lappend result [catch {pg_lo_tell64 $conn $fd}]
+    pg_disconnect $conn
+
+    set result
+
+} -result {0 5000000000 4000000000 4000000000 1 1 1}
+
+#
+#
+#
+test pgtcl-12.17 {wrong arguments of the commands known from PGTCL-NG} -body {
+
+    set result {}
+    foreach command {
+	backend_pid describe_cursor describe_prepared encrypt_password
+	escape_identifier escape_literal exec_params lo_lseek64 lo_tell64
+	lo_truncate64 notice_handler parameter_status result_callback
+	sendquery_params server_version transaction_status
+    } {
+	# Neither no arguments, nor a channel, which is not a connection
+	if {![catch {pg_$command}] || ![string match "wrong # args*" [set ::errorInfo]]} {
+	    lappend result $command
+	}
+	foreach arguments {{} 1 {1 2} {1 SEEK_SET} {1 2 3} {1 2 SEEK_SET} {1 2 3 4}} {
+	    if {$command ne "encrypt_password" && ![catch {pg::$command stdout {*}$arguments}]} {
+		lappend result [list $command $arguments]
+	    }
+	}
+    }
+
+    set result
+
+} -result {}
+
 
 
 puts "tests complete"

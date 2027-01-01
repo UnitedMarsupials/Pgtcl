@@ -72,6 +72,24 @@ static PgCmd commands[] = {
     {"pg_getdata", "::pg::getdata", Pg_getdata,2},
     {"pg_sql", "::pg::sql", Pg_sql,2},
     {"pg_copy_complete", "::pg::copy_complete", Pg_copy_complete, 3},
+    {"pg_backend_pid", "::pg::backend_pid", Pg_backend_pid, 3},
+    {"pg_server_version", "::pg::server_version", Pg_server_version, 3},
+    {"pg_parameter_status", "::pg::parameter_status", Pg_parameter_status, 3},
+    {"pg_transaction_status", "::pg::transaction_status", Pg_transaction_status, 3},
+    {"pg_escape_literal", "::pg::escape_literal", Pg_escape_literal, 3},
+    {"pg_escape_identifier", "::pg::escape_identifier", Pg_escape_identifier, 3},
+    {"pg_encrypt_password", "::pg::encrypt_password", Pg_encrypt_password, 3},
+    {"pg_describe_prepared", "::pg::describe_prepared", Pg_describe_prepared, 3},
+    {"pg_describe_cursor", "::pg::describe_cursor", Pg_describe_cursor, 3},
+    {"pg_exec_params", "::pg::exec_params", Pg_exec_params, 3},
+    {"pg_sendquery_params", "::pg::sendquery_params", Pg_sendquery_params, 3},
+    {"pg_result_callback", "::pg::result_callback", Pg_result_callback, 3},
+    {"pg_notice_handler", "::pg::notice_handler", Pg_notice_handler, 3},
+#ifdef PG_DIAG_SCHEMA_NAME /* PostgreSQL 9.3 */
+    {"pg_lo_lseek64", "::pg::lo_lseek64", Pg_lo_lseek64, 3},
+    {"pg_lo_tell64", "::pg::lo_tell64", Pg_lo_tell64, 3},
+    {"pg_lo_truncate64", "::pg::lo_truncate64", Pg_lo_truncate64, 3},
+#endif
 #ifdef HAVE_SQLITE3
     {"pg_sqlite", "::pg::sqlite", Pg_sqlite, 3},
 #endif

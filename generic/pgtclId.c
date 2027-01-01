@@ -233,6 +233,9 @@ PgSetConnectionId(Tcl_Interp *interp, PGconn *conn, char *chandle)
 	connid->notify_list = NULL;
 	connid->notifier_running = 0;
 	connid->interp = interp;
+	connid->noticeInterp = NULL;
+	connid->noticeCommand = NULL;
+	connid->binaryPending = 0;
 	connid->nullValueString = NULL;
 	connid->sql_count = 0;
 
@@ -805,6 +808,7 @@ PgDelConnectionId(DRIVER_DEL_PROTO)
 	/* Close the libpq connection too */
 	PQfinish(connid->conn);
 	connid->conn = NULL;
+	PgClearNoticeHandler(connid);
 
 	if (connid->nullValueString != NULL)
 		ckfree(connid->nullValueString);
@@ -948,6 +952,7 @@ PgSetResultId(Tcl_Interp *interp, const char *connid_c, PGresult *res, int *idPt
 
     resultid->interp = interp;
     resultid->id     = resid;
+    resultid->binary = 0;
     resultid->str = Tcl_NewStringObj(buf, -1);
     resultid->cmd_token = Tcl_CreateObjCommand(interp, buf, 
         PgResultCmd, (ClientData) resultid, PgDelResultHandle);
@@ -1313,6 +1318,8 @@ PgConnLossTransferEvents(Pg_ConnectionId * connid)
 	PgStopNotifyEventSource(connid, 0);
 }
 
+static int	Pg_Result_EventProc(Tcl_Event *evPtr, int flags);
+
 /*
  * Cleanup code for coping when an interpreter or a channel is deleted.
  *
@@ -1364,7 +1371,7 @@ AllNotifyEventDeleteProc(Tcl_Event *evPtr, ClientData clientData)
 {
 	Pg_ConnectionId *connid = (Pg_ConnectionId *) clientData;
 
-	if (evPtr->proc == Pg_Notify_EventProc)
+	if (evPtr->proc == Pg_Notify_EventProc || evPtr->proc == Pg_Result_EventProc)
 	{
 		NotifyEvent *event = (NotifyEvent *) evPtr;
 
@@ -1434,6 +1441,7 @@ Pg_Notify_FileHandler(ClientData clientData, int mask)
 
                if ((PQsocket(connid->conn) >= 0)
                        && connid->callbackPtr
+                       && PQtransactionStatus(connid->conn) == PQTRANS_ACTIVE
                        && !PQisBusy(connid->conn)) {
 
                    NotifyEvent *event = (NotifyEvent *) ckalloc(sizeof(NotifyEvent));
@@ -1610,6 +1618,24 @@ Pg_copy_complete(ClientData cData, Tcl_Interp *interp, int objc,
 	}
 
 	return TCL_OK;
+}
+
+/*
+ * Forget the handler set with pg_notice_handler
+ */
+void
+PgClearNoticeHandler(Pg_ConnectionId * connid)
+{
+	if (connid->noticeCommand != NULL)
+	{
+		Tcl_DecrRefCount(connid->noticeCommand);
+		connid->noticeCommand = NULL;
+	}
+	if (connid->noticeInterp != NULL)
+	{
+		Tcl_Release((ClientData) connid->noticeInterp);
+		connid->noticeInterp = NULL;
+	}
 }
 
 /**********************************
