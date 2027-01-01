@@ -1909,18 +1909,26 @@ test pgtcl-12.21 {pg_isbusy reading the result does not prevent the callback} -b
 
     set conn [pg::connect -connlist [array get ::conninfo]]
 
-    set ::result {}
-    pg_result_callback $conn {lappend ::result called}
-    pg_sendquery $conn "SELECT 1"
-    # Nothing is read from the socket meanwhile
-    after 200
-    lappend ::result [pg_isbusy $conn]
-    ng_wait ::result
+    set rounds {}
+    foreach round {1 2} {
+	set ::result {}
+	pg_result_callback $conn {lappend ::result called}
+	pg_sendquery $conn "SELECT 1"
+	# Nothing is read from the socket meanwhile
+	after 200
+	lappend ::result [pg_isbusy $conn]
+	time {pg_isbusy $conn} 1000
+	ng_wait ::result
+	lappend rounds $::result
+	while {[set res [pg_getresult $conn]] ne {}} {
+	    pg_result $res -clear
+	}
+    }
     pg_disconnect $conn
 
-    set ::result
+    set rounds
 
-} -result {0 called}
+} -result {{0 called} {0 called}}
 
 #
 #

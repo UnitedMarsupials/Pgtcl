@@ -238,6 +238,7 @@ PgSetConnectionId(Tcl_Interp *interp, PGconn *conn, char *chandle)
 	connid->noticeInterp = NULL;
 	connid->noticeCommand = NULL;
 	connid->binaryPending = 0;
+	connid->resultEventPending = 0;
 	connid->nullValueString = NULL;
 	connid->sql_count = 0;
 
@@ -1389,6 +1390,8 @@ Pg_Result_EventProc(Tcl_Event *evPtr, int flags)
        Tcl_Obj *callbackPtr = connid->callbackPtr;
        Tcl_Interp *interp = connid->callbackInterp;
 
+       connid->resultEventPending = 0;
+
        /* The result may have been fetched already, and the callback set for
         * the next query. There will be another event for that one. */
 
@@ -1417,13 +1420,14 @@ Pg_Result_EventProc(Tcl_Event *evPtr, int flags)
 /*
  * If the connection is still alive, and if there is a callback for results,
  * check if a result is ready.  If it is, transfer the event to the Tcl event
- * queue.  To be called after each PQconsumeInput(), because the socket may
- * not become readable again.
+ * queue, unless there is one already.  To be called after each
+ * PQconsumeInput(), because the socket may not become readable again.
  */
 void
 PgResultTransferEvent(Pg_ConnectionId * connid)
 {
 	if (PQsocket(connid->conn) >= 0
+		&& !connid->resultEventPending
 		&& connid->callbackPtr
 		&& PQtransactionStatus(connid->conn) == PQTRANS_ACTIVE
 		&& !PQisBusy(connid->conn))
@@ -1433,6 +1437,7 @@ PgResultTransferEvent(Pg_ConnectionId * connid)
 		event->header.proc = Pg_Result_EventProc;
 		event->notify = NULL;
 		event->connid = connid;
+		connid->resultEventPending = 1;
 		Tcl_QueueEvent((Tcl_Event *) event, TCL_QUEUE_TAIL);
 	}
 }

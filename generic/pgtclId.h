@@ -90,6 +90,7 @@ typedef struct Pg_ConnectionId_s
 	Tcl_Obj    *noticeCommand;        /* the handler, NULL to ignore notices */
 	struct Pg_InterpWatch_s *noticeWatch;	/* valid with noticeInterp */
 	struct Pg_InterpWatch_s *callbackWatch;	/* valid with callbackInterp */
+	int         resultEventPending;	/* a result event is in Tcl's queue */
 	int         binaryPending;        /* the query sent last wants a binary
 										 * result, see pg_sendquery_params */
 	char       *nullValueString; /* null vals are returned as this, if set */
