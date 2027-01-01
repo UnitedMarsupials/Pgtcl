@@ -1395,6 +1395,13 @@ Pg_Result_EventProc(Tcl_Event *evPtr, int flags)
        Tcl_Obj *callbackPtr = connid->callbackPtr;
        Tcl_Interp *interp = connid->callbackInterp;
 
+       /* The result may have been fetched already, and the callback set for
+        * the next query. There will be another event for that one. */
+
+       if (PQtransactionStatus(connid->conn) != PQTRANS_ACTIVE
+               || PQisBusy(connid->conn))
+           return 1;
+
        /* Clear the result callback for this connection, so that the callback
         * script may safely establish a new one. */
 

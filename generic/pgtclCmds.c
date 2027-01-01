@@ -1477,14 +1477,18 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				 */
 				for (tupno = 0; tupno < PQntuples(result); tupno++)
 				{
-					const char *field0 = makeUTFString(interp, PGgetvalue(result, resultid->nullValueString, tupno, 0), -1);
+					Tcl_Obj    *field0 = get_value_obj(interp, result, resultid, tupno, 0);
+
+					if (field0 == NULL)
+						return TCL_ERROR;
+					Tcl_IncrRefCount(field0);
 
 					for (i = 1; i < PQnfields(result); i++)
 					{
 						Tcl_Obj    *fieldNameObj;
 
 						fieldNameObj = Tcl_NewObj ();
-						Tcl_SetStringObj(fieldNameObj, field0, -1);
+						Tcl_AppendObjToObj(fieldNameObj, field0);
 						Tcl_AppendToObj(fieldNameObj, ",", 1);
 						Tcl_AppendToObj(fieldNameObj, PQfname(result, i), -1);
 
@@ -1495,11 +1499,11 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 							result, resultid, tupno, i) != TCL_OK)
 						{
 							Tcl_DecrRefCount(fieldNameObj);
-							ckfree((void *)field0);
+							Tcl_DecrRefCount(field0);
 							return TCL_ERROR;
 						}
 					}
-					ckfree((void *)field0);
+					Tcl_DecrRefCount(field0);
 				}
 				return TCL_OK;
 			}
@@ -3972,7 +3976,8 @@ Pg_sendquery(ClientData cData, Tcl_Interp *interp, int objc,
 	    paramsBuffer = NULL;
 	}
 	connid->sql_count++;
-	connid->binaryPending = 0;
+	if (status)
+	    connid->binaryPending = 0;
 
 	/* Transfer any notify events from libpq to Tcl event queue. */
 	PgNotifyTransferEvents(connid);
@@ -4067,7 +4072,8 @@ Pg_sendquery_prepared(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *c
 
 	status = PQsendQueryPrepared(conn, statementNameString, nParams, paramValues, NULL, NULL, 1);
 	connid->sql_count++;
-	connid->binaryPending = 0;
+	if (status)
+	    connid->binaryPending = 0;
 
 	if (paramValues != (const char **)NULL) {
 	    ckfree ((void *)paramValues);
@@ -4274,7 +4280,9 @@ Pg_getdata(ClientData cData, Tcl_Interp *interp, int objc,
 		PQclear(result);
 	        return TCL_ERROR;
 	    }
-    
+
+            connid->resultids[rId]->binary = connid->binaryPending;
+
             ExecStatusType rStat = PQresultStatus(result);
 
 	    // Reconnect if the connection is bad.
@@ -5559,7 +5567,6 @@ Pg_sql(ClientData cData, Tcl_Interp *interp, int objc,
     if (callback) {
         /* Start the notify event source if it isn't already running */
         PgStartNotifyEventSource(connid);
-        connid->binaryPending = 0;
 
         connid->callbackPtr= objv[callback];
         connid->callbackInterp= interp;
@@ -5583,6 +5590,8 @@ Pg_sql(ClientData cData, Tcl_Interp *interp, int objc,
              ckfree ((void *)paramValues);
 */
          }
+        if (iResult)
+            connid->binaryPending = 0;
     } else {
 
         if (prepared) {

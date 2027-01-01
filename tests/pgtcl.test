@@ -1606,6 +1606,19 @@ test pgtcl-12.11 {pg_sendquery_params} -body {
 #
 #
 #
+# Wait for a variable to change, but not forever
+proc ng_wait {name} {
+    set timer [after 10000 [list append $name { timeout}]]
+    vwait $name
+    after cancel $timer
+    if {[string match {* timeout} [set $name]]} {
+	error "$name did not change in 10 seconds"
+    }
+}
+
+#
+#
+#
 test pgtcl-12.12 {pg_result_callback} -body {
 
     set conn [pg::connect -connlist [array get ::conninfo]]
@@ -1619,7 +1632,6 @@ test pgtcl-12.12 {pg_result_callback} -body {
 	set ::done 1
     }
 
-    set timer [after 10000 {set ::done timeout}]
     foreach send {
 	{pg_sendquery $conn "SELECT 1"}
 	{pg_sendquery_params $conn {SELECT $1::int4} {} {} {} 2}
@@ -1628,7 +1640,7 @@ test pgtcl-12.12 {pg_result_callback} -body {
 	# Only asynchronous queries are possible now
 	lappend ::result [catch {pg_exec $conn "SELECT 1"}]
 	eval $send
-	vwait ::done
+	ng_wait ::done
     }
 
     # Neither of these must be called: one is removed, the other outlived
@@ -1642,7 +1654,6 @@ test pgtcl-12.12 {pg_result_callback} -body {
     pg_disconnect $conn
     update
 
-    after cancel $timer
     rename ::ng_callback {}
 
     set ::result
@@ -1658,7 +1669,6 @@ test pgtcl-12.13 {notifications do not trigger pg_result_callback} -body {
     set other [pg::connect -connlist [array get ::conninfo]]
 
     set ::result {}
-    set timer [after 10000 {lappend ::result timeout}]
     proc ::ng_notified {args} {
 	lappend ::result notified
     }
@@ -1666,12 +1676,11 @@ test pgtcl-12.13 {notifications do not trigger pg_result_callback} -body {
     pg_result_callback $conn {lappend ::result callback}
 
     pg_result [pg_exec $other "NOTIFY ng"] -clear
-    vwait ::result
+    ng_wait ::result
     update
     pg_sendquery $conn "SELECT 1"
-    vwait ::result
+    ng_wait ::result
 
-    after cancel $timer
     pg_disconnect $other
     pg_disconnect $conn
     rename ::ng_notified {}
@@ -1690,7 +1699,6 @@ test pgtcl-12.14 {closing the connection with a result on the way} -body {
     # The notification and the result arrive together. The notification is
     # processed first, and the event for the result must be dropped then.
     set ::result {}
-    set timer [after 10000 {lappend ::result timeout}]
     proc ::ng_notified {args} {
 	pg_disconnect $::ng_conn
 	lappend ::result closed
@@ -1699,10 +1707,9 @@ test pgtcl-12.14 {closing the connection with a result on the way} -body {
     pg_listen $conn ng ::ng_notified
     pg_result_callback $conn {lappend ::result callback}
     pg_sendquery $conn "SELECT pg_notify('ng', '')"
-    vwait ::result
+    ng_wait ::result
     update
 
-    after cancel $timer
     rename ::ng_notified {}
 
     set ::result
@@ -1798,6 +1805,100 @@ test pgtcl-12.17 {wrong arguments of the commands known from PGTCL-NG} -body {
 
 } -result {}
 
+
+#
+#
+#
+test pgtcl-12.18 {binary results stay binary} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    # Fetched with pg_getdata, and after a query rejected in the meantime
+    set result {}
+    pg_sendquery_params $conn {SELECT 1::int4} B {} {}
+    lappend result [catch {pg_sendquery $conn "SELECT 2"}] \
+	[catch {pg_sendquery_prepared $conn nosuch}]
+    set res [pg_getdata $conn -result]
+    lappend result [string equal [pg_result $res -getTuple 0] [list \x00\x00\x00\x01]]
+    pg_result $res -clear
+    while {[set res [pg_getresult $conn]] ne ""} {
+	pg_result $res -clear
+    }
+
+    # As the indices of an array
+    set res [pg_exec_params $conn {SELECT n::int4 AS id, n::int4 AS value
+				   FROM generate_series(1, 2) n} B {} {}]
+    pg_result $res -assignbyidx rows
+    pg_result $res -clear
+    pg_disconnect $conn
+    lappend result [lsort [array names rows]]
+    unset rows
+
+    set result
+
+} -result [list 1 1 1 [list "\x00\x00\x00\x01,value" "\x00\x00\x00\x02,value"]]
+
+#
+#
+#
+test pgtcl-12.19 {null characters are not silently dropped} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set string "a\x00b"
+    set result {}
+    foreach command {
+	{pg_escape_literal $conn $string}
+	{pg_escape_identifier $conn $string}
+	{pg_encrypt_password $string user}
+	{pg_encrypt_password password $string}
+	{pg_describe_cursor $conn $string}
+	{pg_exec_params $conn {SELECT $1::text} {} {} {} $string}
+	{pg_exec_params $conn "SELECT 1 $string" {} {} {}}
+	{pg_sendquery_params $conn "SELECT 1 $string" {} {} {}}
+    } {
+	lappend result [catch $command message] $message
+    }
+    pg_disconnect $conn
+
+    lsort -unique $result
+
+} -result {1 {Null characters are not allowed here}}
+
+#
+#
+#
+test pgtcl-12.20 {the callback of the next query is not called early} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    # The notification and the result arrive together. The handler of the
+    # notification, called first, fetches the result and sends another query.
+    set ::result {}
+    set ::ng_conn $conn
+    proc ::ng_notified {args} {
+	set conn $::ng_conn
+	while {[set res [pg_getresult $conn]] ne ""} {
+	    pg_result $res -clear
+	}
+	pg_result_callback $conn [list ::ng_callback $conn]
+	pg_sendquery $conn "SELECT pg_sleep(0.25)"
+    }
+    proc ::ng_callback {conn} {
+	lappend ::result [pg_isbusy $conn]
+    }
+    pg_listen $conn ng ::ng_notified
+    pg_result_callback $conn {lappend ::result first}
+    pg_sendquery $conn "SELECT pg_notify('ng', '')"
+    ng_wait ::result
+
+    pg_disconnect $conn
+    rename ::ng_notified {}
+    rename ::ng_callback {}
+
+    set ::result
+
+} -result 0
 
 
 puts "tests complete"

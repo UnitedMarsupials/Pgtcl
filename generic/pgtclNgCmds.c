@@ -200,6 +200,24 @@ Pg_transaction_status(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *c
 	return TCL_OK;
 }
 
+/*
+ * Convert an argument for libpq, which takes null-terminated strings: one with
+ * a null character inside would be silently truncated, so it is an error.
+ * Tcl represents the character as two bytes.
+ */
+static char *
+external_string(Tcl_Interp *interp, Tcl_Obj *obj)
+{
+	const char *string = Tcl_GetString(obj);
+
+	if (strstr(string, "\300\200") != NULL)
+	{
+		Tcl_SetResult(interp, "Null characters are not allowed here", TCL_STATIC);
+		return NULL;
+	}
+	return makeExternalString(interp, string, -1);
+}
+
 /**********************************
  * Quote a string for use in a query, either as a literal or as an identifier.
  * The result includes the quotes.
@@ -220,7 +238,7 @@ escape_string(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[],
 	if (conn == NULL)
 		return TCL_ERROR;
 
-	string = makeExternalString(interp, Tcl_GetString(objv[2]), -1);
+	string = external_string(interp, objv[2]);
 	if (string == NULL)
 		return TCL_ERROR;
 	escaped = escape(conn, string, strlen(string));
@@ -270,10 +288,10 @@ Pg_encrypt_password(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *con
 		return TCL_ERROR;
 	}
 
-	password = makeExternalString(interp, Tcl_GetString(objv[1]), -1);
+	password = external_string(interp, objv[1]);
 	if (password == NULL)
 		return TCL_ERROR;
-	user = makeExternalString(interp, Tcl_GetString(objv[2]), -1);
+	user = external_string(interp, objv[2]);
 	if (user == NULL)
 	{
 		ckfree(password);
@@ -313,7 +331,7 @@ describe(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[], const char *usage,
 	if (conn == NULL || check_idle_sync(interp, connid) != TCL_OK)
 		return TCL_ERROR;
 
-	name = makeExternalString(interp, Tcl_GetString(objv[2]), -1);
+	name = external_string(interp, objv[2]);
 	if (name == NULL)
 		return TCL_ERROR;
 	result = describer(conn, name);
@@ -452,7 +470,7 @@ parse_params(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[], QueryParams *p
 		}
 		else
 		{
-			params->strings[i] = makeExternalString(interp, Tcl_GetString(param), -1);
+			params->strings[i] = external_string(interp, param);
 			if (params->strings[i] == NULL)
 				goto error;
 			params->values[i] = params->strings[i];
@@ -495,7 +513,7 @@ Pg_exec_params(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const ob
 	if (conn == NULL || check_idle_sync(interp, connid) != TCL_OK)
 		return TCL_ERROR;
 
-	query = makeExternalString(interp, Tcl_GetString(objv[2]), -1);
+	query = external_string(interp, objv[2]);
 	if (query == NULL)
 		return TCL_ERROR;
 	if (parse_params(interp, objc - 3, objv + 3, &params) != TCL_OK)
@@ -536,7 +554,7 @@ Pg_sendquery_params(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *con
 	if (conn == NULL || check_idle(interp, connid) != TCL_OK)
 		return TCL_ERROR;
 
-	query = makeExternalString(interp, Tcl_GetString(objv[2]), -1);
+	query = external_string(interp, objv[2]);
 	if (query == NULL)
 		return TCL_ERROR;
 	if (parse_params(interp, objc - 3, objv + 3, &params) != TCL_OK)

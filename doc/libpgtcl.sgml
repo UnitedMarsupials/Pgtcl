@@ -5309,6 +5309,10 @@ pg_result_callback <parameter>conn</parameter> <optional role="tcl"><parameter>c
    Set the callback first, and then use <function>pg_sendquery</function>,
    <function>pg_sendquery_prepared</function>, or <function>pg_sendquery_params</function>.  The callback
    should call <function>pg_getresult</function>, until that returns an empty string.
+   Only the first result is known to be ready, when the callback is evaluated.  If the
+   command has several statements, check <function>pg_isbusy</function> before each
+   further <function>pg_getresult</function>: as long as it returns 1, the latter would
+   block the event loop, so try again later, for example with <function>after</function>.
   </para>
 
   <para>
