@@ -2016,6 +2016,47 @@ test pgtcl-12.24 {exiting after the interpreter of a callback is gone} -body {
 
 } -result {0 done 0 done}
 
+#
+#
+#
+test pgtcl-12.25 {a notice handler deleting its own interpreter} -setup {
+
+    # Have jemalloc overwrite what is freed, to notice any use of it
+    set saved [array get ::env MALLOC_CONF]
+    set ::env(MALLOC_CONF) junk:true,tcache:false
+
+} -body {
+
+    # The connection belongs to this interpreter only, but is in use
+    set script [list load [file normalize [lindex $::flist end]]]
+    append script \n [list array set conninfo [array get ::conninfo]] {
+	set child [interp create]
+	load {} Pgtcl $child
+	$child alias suicide apply {{args} {
+	    interp delete $::child
+	    after 100 {set ::done 1}
+	}}
+	$child eval [list array set conninfo [array get conninfo]]
+	$child eval {
+	    set conn [pg::connect -connlist [array get conninfo]]
+	    pg_notice_handler $conn suicide
+	    pg_result_callback $conn {}
+	    pg_sendquery $conn {do $$begin raise warning 'x'; end$$}
+	}
+	after 10000 {set done timeout}
+	vwait done
+	puts "$done [interp exists $child]"
+    }
+
+    list [catch {exec [interpreter] << $script} output] $output
+
+} -cleanup {
+
+    unset ::env(MALLOC_CONF)
+    array set ::env $saved
+
+} -result {0 {1 0}}
+
 
 puts "tests complete"
 

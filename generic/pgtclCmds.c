@@ -1438,6 +1438,7 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 						 * string conversion.
 						 */
 						fieldNameObj = Tcl_NewObj ();
+						Tcl_IncrRefCount(fieldNameObj);
 						Tcl_SetIntObj(fieldNameObj, tupno);
 						Tcl_AppendToObj(fieldNameObj, ",", 1);
 						Tcl_AppendToObj(fieldNameObj, PQfname(result, i), -1);
@@ -1446,6 +1447,7 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 							Tcl_DecrRefCount (fieldNameObj);
 							return TCL_ERROR;
 						}
+						Tcl_DecrRefCount(fieldNameObj);
 					}
 				}
 				return TCL_OK;
@@ -1488,6 +1490,7 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 						Tcl_Obj    *fieldNameObj;
 
 						fieldNameObj = Tcl_NewObj ();
+						Tcl_IncrRefCount(fieldNameObj);
 						Tcl_AppendObjToObj(fieldNameObj, field0);
 						Tcl_AppendToObj(fieldNameObj, ",", 1);
 						Tcl_AppendToObj(fieldNameObj, PQfname(result, i), -1);
@@ -1502,6 +1505,7 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 							Tcl_DecrRefCount(field0);
 							return TCL_ERROR;
 						}
+						Tcl_DecrRefCount(fieldNameObj);
 					}
 					Tcl_DecrRefCount(field0);
 				}

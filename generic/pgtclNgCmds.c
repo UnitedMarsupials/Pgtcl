@@ -618,6 +618,12 @@ Pg_result_callback(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *cons
 	return TCL_OK;
 }
 
+static void
+release_interp(ClientData clientData)
+{
+	Tcl_Release(clientData);
+}
+
 /*
  * Called by libpq for each notice or warning from the server.  This happens
  * in the middle of other commands, so the state of the interpreter has to be
@@ -657,7 +663,13 @@ PgNoticeProcessor(void *arg, const char *message)
 	}
 
 	Tcl_RestoreInterpState(interp, state);
-	Tcl_Release((ClientData) interp);
+
+	/* If the handler deleted its interpreter, this may close the connection,
+	 * which libpq is still using: wait until it is done. */
+	if (Tcl_InterpDeleted(interp))
+		Tcl_DoWhenIdle(release_interp, (ClientData) interp);
+	else
+		Tcl_Release((ClientData) interp);
 }
 
 /**********************************
