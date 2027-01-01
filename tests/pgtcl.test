@@ -1251,6 +1251,52 @@ test pgtcl-10.3 {copy out} -body {
 #
 #
 #
+test pgtcl-10.4 {copy out rows longer than the buffer of Tcl} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set r [pg_exec $conn {COPY (SELECT repeat('x', n)
+	FROM unnest(array[1, 4096, 4097, 100000, 2]) AS n) TO stdout}]
+
+    set result {}
+    while {[gets $conn line] >= 0} {
+	lappend result [string length $line]
+    }
+    lappend result [pg_result $r -status]
+    pg_result $r -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result {1 4096 4097 100000 2 PGRES_COMMAND_OK}
+
+#
+#
+#
+test pgtcl-10.5 {copy out rows arriving with a delay} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    # The long row makes the server send what it has got before the pause
+    set r [pg_exec $conn {COPY (SELECT n, repeat('x', 20000),
+	CASE WHEN n = 2 THEN pg_sleep(0.5)::text END
+	FROM generate_series(1, 3) AS n) TO stdout}]
+
+    set result {}
+    while {[gets $conn line] >= 0} {
+	lappend result [lindex $line 0] [string length [lindex $line 1]]
+    }
+    lappend result [pg_result $r -status]
+    pg_result $r -clear
+    pg_disconnect $conn
+
+    set result
+
+} -result {1 20000 2 20000 3 20000 PGRES_COMMAND_OK}
+
+#
+#
+#
 test pgtcl-11.0 {using pg_exec with 4-byte unicode} -body {
 
     unset -nocomplain res

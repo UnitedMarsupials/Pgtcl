@@ -89,6 +89,9 @@ typedef struct Pg_ConnectionId_s
 	int			sql_count;       /* number of pg_exec, pg_select, etc, done */
         Tcl_Obj           *callbackPtr;      /* callback for async queries */
         Tcl_Interp        *callbackInterp;   /* interp where the callback should run */
+	char       *copyBuf;       /* row being read, too big for Tcl's buffer */
+	char       *copyBufNext;   /* what Tcl has not got yet */
+	int         copyBufLeft;   /* and how much of it there is */
 }	Pg_ConnectionId;
 
 
