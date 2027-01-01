@@ -222,6 +222,7 @@ PgSetConnectionId(Tcl_Interp *interp, PGconn *conn, char *chandle)
 	connid->resultids = (Pg_resultid **)ckalloc(sizeof(Pg_resultid *) * RES_START);
         connid->callbackPtr = (Tcl_Obj *) NULL;
         connid->callbackInterp = (Tcl_Interp *) NULL;
+        connid->callbackWatch = NULL;
 
 
 	for (i = 0; i < RES_START; i++)
@@ -233,6 +234,7 @@ PgSetConnectionId(Tcl_Interp *interp, PGconn *conn, char *chandle)
 	connid->notify_list = NULL;
 	connid->notifier_running = 0;
 	connid->interp = interp;
+	connid->noticeWatch = NULL;
 	connid->noticeInterp = NULL;
 	connid->noticeCommand = NULL;
 	connid->binaryPending = 0;
@@ -835,15 +837,7 @@ PgDelConnectionId(DRIVER_DEL_PROTO)
         * Clear any async result callback, if present.
         */
 
-        if (connid->callbackPtr)    {
-           Tcl_DecrRefCount(connid->callbackPtr);
-           connid->callbackPtr = NULL;
-        }
-
-        if (connid->callbackInterp) {
-           Tcl_Release((ClientData) connid->interp);
-           connid->callbackInterp = NULL;
-        }
+        PgClearResultCallback(connid);
 
 
 	/*
@@ -1405,10 +1399,10 @@ Pg_Result_EventProc(Tcl_Event *evPtr, int flags)
        /* Clear the result callback for this connection, so that the callback
         * script may safely establish a new one. */
 
-       connid->callbackPtr = NULL;
-       connid->callbackInterp = NULL;
-
-       if (callbackPtr || interp) {
+       if (callbackPtr) {
+           Tcl_IncrRefCount(callbackPtr);
+           Tcl_Preserve((ClientData) interp);
+           PgClearResultCallback(connid);
            if (TCL_OK != Tcl_EvalObjEx(interp, callbackPtr, TCL_EVAL_GLOBAL)) {
                Tcl_BackgroundError(interp);
            }
@@ -1418,6 +1412,29 @@ Pg_Result_EventProc(Tcl_Event *evPtr, int flags)
     }
     /* never deliver this event twice */
     return 1;
+}
+
+/*
+ * If the connection is still alive, and if there is a callback for results,
+ * check if a result is ready.  If it is, transfer the event to the Tcl event
+ * queue.  To be called after each PQconsumeInput(), because the socket may
+ * not become readable again.
+ */
+void
+PgResultTransferEvent(Pg_ConnectionId * connid)
+{
+	if (PQsocket(connid->conn) >= 0
+		&& connid->callbackPtr
+		&& PQtransactionStatus(connid->conn) == PQTRANS_ACTIVE
+		&& !PQisBusy(connid->conn))
+	{
+		NotifyEvent *event = (NotifyEvent *) ckalloc(sizeof(NotifyEvent));
+
+		event->header.proc = Pg_Result_EventProc;
+		event->notify = NULL;
+		event->connid = connid;
+		Tcl_QueueEvent((Tcl_Event *) event, TCL_QUEUE_TAIL);
+	}
 }
 
 /*
@@ -1441,25 +1458,7 @@ Pg_Notify_FileHandler(ClientData clientData, int mask)
 		/* Transfer notify events from libpq to Tcl event queue. */
 		PgNotifyTransferEvents(connid);
 
-               /* If the connection is still alive, and if there is a
-                * callback for results, check if a result is ready. If it is,
-                * transfer the event to the Tcl event queue.
-                */
-
-               if ((PQsocket(connid->conn) >= 0)
-                       && connid->callbackPtr
-                       && PQtransactionStatus(connid->conn) == PQTRANS_ACTIVE
-                       && !PQisBusy(connid->conn)) {
-
-                   NotifyEvent *event = (NotifyEvent *) ckalloc(sizeof(NotifyEvent));
-
-                   event->header.proc = Pg_Result_EventProc;
-                   event->notify = NULL;
-                   event->connid = connid;
-                   Tcl_QueueEvent((Tcl_Event *) event, TCL_QUEUE_TAIL);
-                }
-
-
+		PgResultTransferEvent(connid);
 	}
 	else
 	{
@@ -1628,21 +1627,105 @@ Pg_copy_complete(ClientData cData, Tcl_Interp *interp, int objc,
 }
 
 /*
+ * The interpreters of the result callback and of the notice handler must not
+ * be preserved, because their deletion may be what closes the connection.  Ask
+ * to be told about it instead.  That can not be cancelled any more, when the
+ * deletion is in progress already, so a watch may outlive the connection.
+ */
+struct Pg_InterpWatch_s
+{
+	Pg_ConnectionId *connid;	/* NULL, if no longer of interest */
+	void		(*clear) (Pg_ConnectionId *);
+};
+
+static void
+PgInterpWatchProc(ClientData clientData, Tcl_Interp *interp)
+{
+	struct Pg_InterpWatch_s *watch = (struct Pg_InterpWatch_s *) clientData;
+
+	if (watch->connid != NULL)
+		watch->clear(watch->connid);
+	ckfree((void *) watch);
+}
+
+static struct Pg_InterpWatch_s *
+PgWatchInterp(Pg_ConnectionId * connid, Tcl_Interp *interp, void (*clear) (Pg_ConnectionId *))
+{
+	struct Pg_InterpWatch_s *watch = (struct Pg_InterpWatch_s *) ckalloc(sizeof(struct Pg_InterpWatch_s));
+
+	watch->connid = connid;
+	watch->clear = clear;
+	Tcl_CallWhenDeleted(interp, PgInterpWatchProc, (ClientData) watch);
+	return watch;
+}
+
+static void
+PgUnwatchInterp(struct Pg_InterpWatch_s *watch, Tcl_Interp *interp)
+{
+	if (Tcl_InterpDeleted(interp))
+		watch->connid = NULL;	/* PgInterpWatchProc() will free it */
+	else
+	{
+		Tcl_DontCallWhenDeleted(interp, PgInterpWatchProc, (ClientData) watch);
+		ckfree((void *) watch);
+	}
+}
+
+/*
  * Forget the handler set with pg_notice_handler
  */
 void
 PgClearNoticeHandler(Pg_ConnectionId * connid)
 {
-	if (connid->noticeCommand != NULL)
-	{
-		Tcl_DecrRefCount(connid->noticeCommand);
-		connid->noticeCommand = NULL;
-	}
 	if (connid->noticeInterp != NULL)
-	{
-		Tcl_Release((ClientData) connid->noticeInterp);
-		connid->noticeInterp = NULL;
-	}
+		PgUnwatchInterp(connid->noticeWatch, connid->noticeInterp);
+	connid->noticeInterp = NULL;
+	if (connid->noticeCommand != NULL)
+		Tcl_DecrRefCount(connid->noticeCommand);
+	connid->noticeCommand = NULL;
+}
+
+/*
+ * Set the handler for pg_notice_handler. NULL means to ignore the messages
+ */
+void
+PgSetNoticeHandler(Pg_ConnectionId * connid, Tcl_Interp *interp, Tcl_Obj *command)
+{
+	PgClearNoticeHandler(connid);
+
+	connid->noticeInterp = interp;
+	connid->noticeWatch = PgWatchInterp(connid, interp, PgClearNoticeHandler);
+	connid->noticeCommand = command;
+	if (command != NULL)
+		Tcl_IncrRefCount(command);
+}
+
+/*
+ * Forget the callback for the result of an asynchronous query, if any
+ */
+void
+PgClearResultCallback(Pg_ConnectionId * connid)
+{
+	if (connid->callbackInterp != NULL)
+		PgUnwatchInterp(connid->callbackWatch, connid->callbackInterp);
+	connid->callbackInterp = NULL;
+	if (connid->callbackPtr != NULL)
+		Tcl_DecrRefCount(connid->callbackPtr);
+	connid->callbackPtr = NULL;
+}
+
+/*
+ * Set the callback for the result of an asynchronous query
+ */
+void
+PgSetResultCallback(Pg_ConnectionId * connid, Tcl_Interp *interp, Tcl_Obj *command)
+{
+	PgClearResultCallback(connid);
+
+	connid->callbackInterp = interp;
+	connid->callbackWatch = PgWatchInterp(connid, interp, PgClearResultCallback);
+	connid->callbackPtr = command;
+	Tcl_IncrRefCount(command);
 }
 
 /**********************************

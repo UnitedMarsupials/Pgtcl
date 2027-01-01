@@ -1572,6 +1572,8 @@ test pgtcl-12.10 {errors of pg_exec_params} -body {
 	{{} {T T} {} x}
 	{{} {} {25 25} x}
 	{{} {} oid x}
+	{{} {} 4294967319 x}
+	{{} {} -1 x}
 	{{} {}}
     } {
 	lappend result [catch {pg_exec_params $conn {SELECT $1::text} {*}$arguments}]
@@ -1580,7 +1582,7 @@ test pgtcl-12.10 {errors of pg_exec_params} -body {
 
     set result
 
-} -result {1 1 1 1 1}
+} -result {1 1 1 1 1 1 1}
 
 #
 #
@@ -1899,6 +1901,120 @@ test pgtcl-12.20 {the callback of the next query is not called early} -body {
     set ::result
 
 } -result 0
+
+#
+#
+#
+test pgtcl-12.21 {pg_isbusy reading the result does not prevent the callback} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+
+    set ::result {}
+    pg_result_callback $conn {lappend ::result called}
+    pg_sendquery $conn "SELECT 1"
+    # Nothing is read from the socket meanwhile
+    after 200
+    lappend ::result [pg_isbusy $conn]
+    ng_wait ::result
+    pg_disconnect $conn
+
+    set ::result
+
+} -result {0 called}
+
+#
+#
+#
+test pgtcl-12.22 {deleting an interpreter with a notice handler} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+    set result {}
+
+    # The connection of the interpreter must be closed
+    foreach handler {{} {lappend ::notices}} {
+	set child [interp create]
+	load {} Pgtcl $child
+	set pid [$child eval [list apply {{info handler} {
+	    set conn [pg::connect -connlist $info]
+	    pg_notice_handler $conn $handler
+	    pg_backend_pid $conn
+	}} [array get ::conninfo] $handler]]
+	interp delete $child
+	for {set i 0} {$i < 100} {incr i} {
+	    set res [pg_exec $conn "SELECT 1 FROM pg_stat_activity WHERE pid = $pid"]
+	    set count [pg_result $res -numTuples]
+	    pg_result $res -clear
+	    if {!$count} break
+	    after 50
+	}
+	lappend result $count
+    }
+
+    # One shared with others remains, and has the default handler again
+    set child [interp create]
+    load {} Pgtcl $child
+    interp share {} $conn $child
+    $child eval [list pg_notice_handler $conn {lappend ::notices}]
+    interp delete $child
+    lappend result [pg_notice_handler $conn {}]
+    pg_disconnect $conn
+
+    set result
+
+} -result {0 0 {puts -nonewline stderr}}
+
+#
+#
+#
+test pgtcl-12.23 {closing a connection with the callback of another interpreter} -body {
+
+    set conn [pg::connect -connlist [array get ::conninfo]]
+    set child [interp create]
+    load {} Pgtcl $child
+    interp share {} $conn $child
+    $child eval [list pg_result_callback $conn {set called 1}]
+    interp delete $child
+    pg_disconnect $conn
+
+    # The same, but the other interpreter closes the connection
+    set conn [pg::connect -connlist [array get ::conninfo]]
+    set child [interp create]
+    load {} Pgtcl $child
+    interp transfer {} $conn $child
+    $child eval [list pg_result_callback $conn {set called 1}]
+    $child eval [list pg_disconnect $conn]
+    interp delete $child
+
+} -result {}
+
+#
+#
+#
+test pgtcl-12.24 {exiting after the interpreter of a callback is gone} -body {
+
+    # Nothing may be closed or freed twice, which makes Tcl abort
+    set result {}
+    foreach command {
+	{pg_notice_handler $conn handler}
+	{pg_result_callback $conn callback}
+    } {
+	set script [list load [file normalize [lindex $::flist end]]]
+	append script \n [list array set conninfo [array get ::conninfo]] {
+	    set conn [pg::connect -connlist [array get conninfo]]
+	    set child [interp create]
+	    load {} Pgtcl $child
+	    interp share {} $conn $child
+	} "\$child eval \[subst -nocommands {$command}\]" {
+	    interp delete $child
+	    pg_disconnect $conn
+	    puts done
+	}
+	lappend result [catch {exec [interpreter] << $script} output] $output
+    }
+
+    set result
+
+} -result {0 done 0 done}
 
 
 puts "tests complete"

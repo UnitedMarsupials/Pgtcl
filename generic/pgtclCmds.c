@@ -4175,16 +4175,8 @@ Pg_getresult(ClientData cData, Tcl_Interp *interp, int objc,
 	if (conn == NULL)
 		return TCL_ERROR;
 
-        if (connid->callbackPtr || connid->callbackInterp)
-        {
-           /* Cancel any callback script: the user lost patience */
-
-           Tcl_DecrRefCount(connid->callbackPtr);
-           Tcl_Release((ClientData) connid->callbackInterp);
-
-           connid->callbackPtr=NULL;
-           connid->callbackInterp=NULL;
-        }
+        /* Cancel any callback script: the user lost patience */
+        PgClearResultCallback(connid);
 
 
 	result = PQgetResult(conn);
@@ -4389,6 +4381,9 @@ Pg_isbusy(ClientData cData, Tcl_Interp *interp, int objc,
 		return TCL_ERROR;
 	}
 
+	/* The socket may have nothing else to trigger the callback */
+	PgResultTransferEvent(connid);
+
 	Tcl_SetObjResult(interp, Tcl_NewIntObj(PQisBusy(conn)));
 	return TCL_OK;
 }
@@ -4534,15 +4529,7 @@ Pg_cancelrequest(ClientData cData, Tcl_Interp *interp, int objc,
         * Clear any async result callback, if present.
         */
 
-        if (connid->callbackPtr)    {
-           Tcl_DecrRefCount(connid->callbackPtr);
-           connid->callbackPtr = NULL;
-        }
-
-        if (connid->callbackInterp) {
-           Tcl_Release((ClientData) connid->callbackInterp);
-           connid->callbackInterp = NULL;
-        }
+        PgClearResultCallback(connid);
 
 
 	if (PQrequestCancel(conn) == 0)
@@ -5568,11 +5555,7 @@ Pg_sql(ClientData cData, Tcl_Interp *interp, int objc,
         /* Start the notify event source if it isn't already running */
         PgStartNotifyEventSource(connid);
 
-        connid->callbackPtr= objv[callback];
-        connid->callbackInterp= interp;
-
-        Tcl_IncrRefCount(objv[callback]);
-        Tcl_Preserve((ClientData) interp);
+        PgSetResultCallback(connid, interp, objv[callback]);
 
         /* 
          *  invoke function based on type 

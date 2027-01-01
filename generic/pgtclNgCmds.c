@@ -447,6 +447,11 @@ parse_params(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[], QueryParams *p
 
 		if (nWords > 0 && Tcl_GetWideIntFromObj(interp, words[i], &type) != TCL_OK)
 			goto error;
+		if (type < 0 || type > OID_MAX)
+		{
+			Tcl_SetResult(interp, "The type of a parameter is not a valid OID", TCL_STATIC);
+			goto error;
+		}
 		params->types[i] = (Oid) type;
 	}
 
@@ -603,26 +608,12 @@ Pg_result_callback(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *cons
 	if (get_conn(interp, objc, objv, objc == 2 ? 2 : 3, "connection ?callback?", &connid) == NULL)
 		return TCL_ERROR;
 
-	if (connid->callbackPtr)
-	{
-		Tcl_DecrRefCount(connid->callbackPtr);
-		connid->callbackPtr = NULL;
-	}
-	if (connid->callbackInterp)
-	{
-		Tcl_Release((ClientData) connid->callbackInterp);
-		connid->callbackInterp = NULL;
-	}
-
+	PgClearResultCallback(connid);
 	if (objc == 3)
 	{
 		/* Start the notify event source if it isn't already running */
 		PgStartNotifyEventSource(connid);
-
-		connid->callbackPtr = objv[2];
-		Tcl_IncrRefCount(connid->callbackPtr);
-		connid->callbackInterp = interp;
-		Tcl_Preserve((ClientData) interp);
+		PgSetResultCallback(connid, interp, objv[2]);
 	}
 	return TCL_OK;
 }
@@ -640,6 +631,13 @@ PgNoticeProcessor(void *arg, const char *message)
 	Tcl_InterpState state;
 	Tcl_Obj    *command;
 	char	   *utf;
+
+	/* The interpreter with the handler is gone: do what libpq does by default */
+	if (interp == NULL)
+	{
+		fputs(message, stderr);
+		return;
+	}
 
 	if (connid->noticeCommand == NULL || Tcl_InterpDeleted(interp))
 		return;
@@ -697,14 +695,7 @@ Pg_notice_handler(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const
 		if (connid->noticeInterp == NULL)
 			PQsetNoticeProcessor(conn, PgNoticeProcessor, (void *) connid);
 
-		PgClearNoticeHandler(connid);
-		connid->noticeInterp = interp;
-		Tcl_Preserve((ClientData) interp);
-		if (*Tcl_GetString(objv[2]) != '\0')
-		{
-			connid->noticeCommand = objv[2];
-			Tcl_IncrRefCount(connid->noticeCommand);
-		}
+		PgSetNoticeHandler(connid, interp, *Tcl_GetString(objv[2]) != '\0' ? objv[2] : NULL);
 	}
 	return TCL_OK;
 }
