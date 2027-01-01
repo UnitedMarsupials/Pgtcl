@@ -2369,7 +2369,9 @@ Pg_lo_write(ClientData cData, Tcl_Interp *interp, int objc,
 	if (Tcl_GetIntFromObj(interp, objv[2], &fd) != TCL_OK)
 		return TCL_ERROR;
 
-	buf = (char*)Tcl_GetByteArrayFromObj(objv[3], &nbytes);
+	buf = (char*)Tcl_GetBytesFromObj(interp, objv[3], &nbytes);
+	if (buf == NULL)
+		return TCL_ERROR;
 
 	if (Tcl_GetIntFromObj(interp, objv[4], &len) != TCL_OK)
 		return TCL_ERROR;
@@ -4681,7 +4683,9 @@ Pg_escapeBytea(ClientData cData, Tcl_Interp *interp, int objc,
 	    /*
 	     * Get the "from" string.
 	     */
-	    from = Tcl_GetByteArrayFromObj(objv[1], &fromLen);
+	    from = Tcl_GetBytesFromObj(interp, objv[1], &fromLen);
+	    if (from == NULL)
+		return TCL_ERROR;
 
 	    to = PQescapeBytea(from, fromLen, &toLen);
 	} else
@@ -4694,7 +4698,9 @@ Pg_escapeBytea(ClientData cData, Tcl_Interp *interp, int objc,
 	    /*
 	     * Get the "from" string.
 	     */
-	    from = Tcl_GetByteArrayFromObj(objv[2], &fromLen);
+	    from = Tcl_GetBytesFromObj(interp, objv[2], &fromLen);
+	    if (from == NULL)
+		return TCL_ERROR;
 
 	    to = PQescapeByteaConn(conn, from, fromLen, &toLen);
 	}

@@ -39,4 +39,12 @@ typedef int Tcl_Size;
 #endif
 #endif
 
+/*
+ * Tcl 9 refuses to convert text with characters above U+00FF into bytes. Only
+ * the function new to it can explain that in the interpreter.
+ */
+#if TCL_MAJOR_VERSION < 9
+#define Tcl_GetBytesFromObj(interp, obj, len) Tcl_GetByteArrayFromObj(obj, len)
+#endif
+
 #endif   /* PGTCL_COMPAT_H */

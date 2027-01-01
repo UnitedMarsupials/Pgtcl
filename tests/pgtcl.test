@@ -646,6 +646,18 @@ test pgtcl-5.3 {unescape a binary string} -body {
 #
 #
 #
+test pgtcl-5.4 {escape text, which is not binary} -body {
+
+    # Tcl 9 refuses to convert characters above U+00FF into bytes
+    set code [catch {pg_escape_bytea "\u0416"} res]
+
+    expr {$code == ($::tcl_version >= 9)}
+
+} -result 1
+
+#
+#
+#
 test pgtcl-6.1 {using pg_exec with params} -body {
 
     unset -nocomplain res
