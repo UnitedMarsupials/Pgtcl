@@ -20,6 +20,12 @@
 
 extern int pgtclInitEncoding(Tcl_Interp *interp);
 
+/* Convert between UTF-8 and the encoding of Tcl, ckfree() the result */
+extern char *makeExternalString(Tcl_Interp *interp, const char *utfString, int length);
+extern char *makeUTFString(Tcl_Interp *interp, const char *externalString, int length);
+
+extern void report_connection_error(Tcl_Interp *interp, PGconn *conn);
+
 /* MOVED structure definitions for connection IDs to pctclId.h */
 
 /* **************************/
@@ -128,6 +134,55 @@ extern int Pg_getdata(
   ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
 
 extern int Pg_sql(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+/* Known from PGTCL-NG, see pgtclNgCmds.c */
+extern int Pg_backend_pid(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_server_version(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_parameter_status(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_transaction_status(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_escape_literal(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_escape_identifier(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_encrypt_password(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_describe_prepared(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_describe_cursor(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_exec_params(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_sendquery_params(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_result_callback(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_notice_handler(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_lo_lseek64(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_lo_tell64(
+  ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
+
+extern int Pg_lo_truncate64(
   ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]);
 
 #endif   /* PGTCLCMDS_H */

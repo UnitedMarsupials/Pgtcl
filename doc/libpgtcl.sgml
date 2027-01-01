@@ -243,6 +243,86 @@ $Header$
     <entry><function>pg::copy_complete</function></entry>
     <entry>Complete <command>COPY FROM stdin</command> operation after finished writing</entry>
   </row>
+  <row>
+    <entry><function>pg_backend_pid</function></entry>
+    <entry><function>pg::backend_pid</function></entry>
+    <entry>return the process ID of the server process</entry>
+  </row>
+  <row>
+    <entry><function>pg_server_version</function></entry>
+    <entry><function>pg::server_version</function></entry>
+    <entry>return the version of the server</entry>
+  </row>
+  <row>
+    <entry><function>pg_parameter_status</function></entry>
+    <entry><function>pg::parameter_status</function></entry>
+    <entry>return the value of a server parameter</entry>
+  </row>
+  <row>
+    <entry><function>pg_transaction_status</function></entry>
+    <entry><function>pg::transaction_status</function></entry>
+    <entry>return the status of the current transaction</entry>
+  </row>
+  <row>
+    <entry><function>pg_escape_literal</function></entry>
+    <entry><function>pg::escape_literal</function></entry>
+    <entry>quote a string for use as a literal in SQL statements</entry>
+  </row>
+  <row>
+    <entry><function>pg_escape_identifier</function></entry>
+    <entry><function>pg::escape_identifier</function></entry>
+    <entry>quote a string for use as an identifier in SQL statements</entry>
+  </row>
+  <row>
+    <entry><function>pg_encrypt_password</function></entry>
+    <entry><function>pg::encrypt_password</function></entry>
+    <entry>encrypt a password</entry>
+  </row>
+  <row>
+    <entry><function>pg_describe_prepared</function></entry>
+    <entry><function>pg::describe_prepared</function></entry>
+    <entry>get information about a prepared statement</entry>
+  </row>
+  <row>
+    <entry><function>pg_describe_cursor</function></entry>
+    <entry><function>pg::describe_cursor</function></entry>
+    <entry>get information about a cursor</entry>
+  </row>
+  <row>
+    <entry><function>pg_exec_params</function></entry>
+    <entry><function>pg::exec_params</function></entry>
+    <entry>send a command with text or binary parameters to the server</entry>
+  </row>
+  <row>
+    <entry><function>pg_sendquery_params</function></entry>
+    <entry><function>pg::sendquery_params</function></entry>
+    <entry>the same asynchronously</entry>
+  </row>
+  <row>
+    <entry><function>pg_result_callback</function></entry>
+    <entry><function>pg::result_callback</function></entry>
+    <entry>set a callback for the results of asynchronous commands</entry>
+  </row>
+  <row>
+    <entry><function>pg_notice_handler</function></entry>
+    <entry><function>pg::notice_handler</function></entry>
+    <entry>get or set the command to process notices and warnings</entry>
+  </row>
+  <row>
+    <entry><function>pg_lo_lseek64</function></entry>
+    <entry><function>pg::lo_lseek64</function></entry>
+    <entry>seek to a position in a large object beyond 2 GB</entry>
+  </row>
+  <row>
+    <entry><function>pg_lo_tell64</function></entry>
+    <entry><function>pg::lo_tell64</function></entry>
+    <entry>return the current seek position beyond 2 GB</entry>
+  </row>
+  <row>
+    <entry><function>pg_lo_truncate64</function></entry>
+    <entry><function>pg::lo_truncate64</function></entry>
+    <entry>truncate (or pad) a large object beyond 2 GB</entry>
+  </row>
 </tbody>
 </tgroup>
 </table>
@@ -1777,6 +1857,69 @@ pg_result <parameter>resultHandle</parameter> <parameter>resultOption</parameter
         <listitem>
          <para>
           Defines or retrieves the string that will be returned for null values in query results.  Defaults to whatever was set by <function>pg_null_value_string</function> but can be set here and, in this case, affects only this query result.
+         </para>
+        </listitem>
+       </varlistentry>
+
+       <varlistentry>
+        <term><option>-cmdStatus</option></term>
+        <listitem>
+         <para>
+          The status of the command, such as <literal>INSERT 0 1</literal>.
+         </para>
+        </listitem>
+       </varlistentry>
+
+       <varlistentry>
+        <term><option>-errorField <optional role="tcl"><parameter>fieldName</parameter></optional></option></term>
+        <listitem>
+         <para>
+          The error message, or one field of it.  Contrary to
+          <option>-error</option>, the names of the fields are not case-sensitive, the
+          names used by <application>libpq</application>, such as
+          <literal>MESSAGE_PRIMARY</literal> or <literal>CONSTRAINT_NAME</literal>, as well as their
+          single-letter codes are accepted too, and the result is an empty string for
+          unknown ones.
+         </para>
+        </listitem>
+       </varlistentry>
+
+       <varlistentry>
+        <term><option>-getNull <parameter>rowNumber</parameter></option></term>
+        <listitem>
+         <para>
+          Returns a list with <literal>1</literal> for each column of the indicated row, which
+          is null, and <literal>0</literal> for each other one.  Row numbers start at zero.
+         </para>
+        </listitem>
+       </varlistentry>
+
+       <varlistentry>
+        <term><option>-lxAttributes</option></term>
+        <listitem>
+         <para>
+          Returns a list of sublists, <literal>{name typeOid typeSize typeModifier
+          format tableOid tableColumn}</literal> for each column.  The format is <literal>0</literal> for
+          text and <literal>1</literal> for binary.
+         </para>
+        </listitem>
+       </varlistentry>
+
+       <varlistentry>
+        <term><option>-numParams</option></term>
+        <listitem>
+         <para>
+          The number of parameters of a prepared statement, if the result is from
+          <function>pg_describe_prepared</function>.
+         </para>
+        </listitem>
+       </varlistentry>
+
+       <varlistentry>
+        <term><option>-paramTypes</option></term>
+        <listitem>
+         <para>
+          Returns a list with the object IDs of the types of these parameters.
          </para>
         </listitem>
        </varlistentry>
@@ -4704,6 +4847,701 @@ pg_copy_complete conn
   </variablelist>
  </refsect1>
 
+</refentry>
+
+<refentry ID="PGTCL-PGBACKENDPID">
+ <refmeta>
+  <refentrytitle>pg_backend_pid</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_backend_pid</refname>
+  <refname>pg_server_version</refname>
+  <refname>pg_parameter_status</refname>
+  <refname>pg_transaction_status</refname>
+  <refpurpose>get information about the connection</refpurpose>
+  <indexterm ID="IX-PGTCL-PGBACKENDPID-2"><primary>pg_backend_pid</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGBACKENDPID-3"><primary>pg_server_version</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGBACKENDPID-4"><primary>pg_parameter_status</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGBACKENDPID-5"><primary>pg_transaction_status</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_backend_pid <parameter>conn</parameter>
+pg_server_version <parameter>conn</parameter>
+pg_parameter_status <parameter>conn</parameter> <parameter>name</parameter>
+pg_transaction_status <parameter>conn</parameter>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   These commands return what <application>libpq</application> knows about the
+   connection, without asking the server.  <function>pg_dbinfo</function> offers the same
+   information, although it words the transaction status differently.
+  </para>
+
+  <para>
+   These commands are known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of the connection.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>name</parameter></term>
+    <listitem>
+     <para>
+      The name of a parameter, which the server reports to the client,
+      such as <literal>server_encoding</literal> or <literal>TimeZone</literal>.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   <function>pg_backend_pid</function> returns the process ID of the server process
+   handling the connection.
+  </para>
+
+  <para>
+   <function>pg_server_version</function> returns the version of the server as a number,
+   such as 190000.
+  </para>
+
+  <para>
+   <function>pg_parameter_status</function> returns the value of the parameter, or an
+   empty string, if the server does not report it.
+  </para>
+
+  <para>
+   <function>pg_transaction_status</function> returns <literal>IDLE</literal>, <literal>ACTIVE</literal>
+   (a command is in progress), <literal>INTRANS</literal> (idle in a transaction block),
+   <literal>INERROR</literal> (idle in a failed transaction block), or <literal>UNKNOWN</literal>
+   (the connection is bad).
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGESCAPELITERAL">
+ <refmeta>
+  <refentrytitle>pg_escape_literal</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_escape_literal</refname>
+  <refname>pg_escape_identifier</refname>
+  <refpurpose>quote a string for use as a literal or an identifier in an SQL statement</refpurpose>
+  <indexterm ID="IX-PGTCL-PGESCAPELITERAL-2"><primary>pg_escape_literal</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGESCAPELITERAL-3"><primary>pg_escape_identifier</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_escape_literal <parameter>conn</parameter> <parameter>string</parameter>
+pg_escape_identifier <parameter>conn</parameter> <parameter>string</parameter>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   <function>pg_escape_literal</function> prepares a string for use as a constant, and
+   <function>pg_escape_identifier</function> for use as the name of a table, column,
+   or another object.  The quotes are part of the result.  Note, that an
+   identifier in quotes is case-sensitive.
+  </para>
+
+  <para>
+   These commands are known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of the connection.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>string</parameter></term>
+    <listitem>
+     <para>
+      The string to quote.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   The quoted string.
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGENCRYPTPASSWORD">
+ <refmeta>
+  <refentrytitle>pg_encrypt_password</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_encrypt_password</refname>
+  <refpurpose>encrypt a password</refpurpose>
+  <indexterm ID="IX-PGTCL-PGENCRYPTPASSWORD-2"><primary>pg_encrypt_password</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_encrypt_password <parameter>password</parameter> <parameter>username</parameter>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   <function>pg_encrypt_password</function> encrypts a password the way the server does with
+   <literal>password_encryption</literal> set to <literal>md5</literal>.  The result can be used
+   in commands like <literal>ALTER USER joe PASSWORD '...'</literal>, so that the password
+   itself is never sent to the server or shown in its logs.
+  </para>
+
+  <para>
+   This method of encryption is obsolete, and newer servers may be unable to
+   use such passwords.
+  </para>
+
+  <para>
+   This command is known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>password</parameter></term>
+    <listitem>
+     <para>
+      The password to encrypt.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>username</parameter></term>
+    <listitem>
+     <para>
+      The user the password is for.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   The encrypted password.
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGDESCRIBEPREPARED">
+ <refmeta>
+  <refentrytitle>pg_describe_prepared</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_describe_prepared</refname>
+  <refname>pg_describe_cursor</refname>
+  <refpurpose>get information about a prepared statement or a cursor</refpurpose>
+  <indexterm ID="IX-PGTCL-PGDESCRIBEPREPARED-2"><primary>pg_describe_prepared</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGDESCRIBEPREPARED-3"><primary>pg_describe_cursor</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_describe_prepared <parameter>conn</parameter> <parameter>statementName</parameter>
+pg_describe_cursor <parameter>conn</parameter> <parameter>cursorName</parameter>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   These commands return a command result without any rows.  <function>pg_result</function>
+   can extract the names and types of the columns from it with <option>-attributes</option>,
+   <option>-lAttributes</option>, or <option>-lxAttributes</option>.  For a prepared
+   statement also the parameters are available with <option>-numParams</option> and
+   <option>-paramTypes</option>.
+  </para>
+
+  <para>
+   These commands are known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of the connection.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>statementName</parameter></term>
+    <listitem>
+     <para>
+      The name of a statement created by the SQL command <literal>PREPARE</literal>.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>cursorName</parameter></term>
+    <listitem>
+     <para>
+      The name of a cursor created by the SQL command <literal>DECLARE</literal>.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   A result handle.  The status of the result is <literal>PGRES_COMMAND_OK</literal>, or
+   <literal>PGRES_FATAL_ERROR</literal>, if there is no such statement or cursor.
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGEXECPARAMS">
+ <refmeta>
+  <refentrytitle>pg_exec_params</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_exec_params</refname>
+  <refname>pg_sendquery_params</refname>
+  <refpurpose>send a command with parameters, which may be binary, to the server</refpurpose>
+  <indexterm ID="IX-PGTCL-PGEXECPARAMS-2"><primary>pg_exec_params</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGEXECPARAMS-3"><primary>pg_sendquery_params</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_exec_params <parameter>conn</parameter> <parameter>commandString</parameter> <parameter>resultFormats</parameter> <parameter>argFormats</parameter> <parameter>argTypes</parameter> <optional role="tcl"><parameter>args</parameter></optional>
+pg_sendquery_params <parameter>conn</parameter> <parameter>commandString</parameter> <parameter>resultFormats</parameter> <parameter>argFormats</parameter> <parameter>argTypes</parameter> <optional role="tcl"><parameter>args</parameter></optional>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   These commands work like <function>pg_exec</function> and <function>pg_sendquery</function> with
+   parameters, but give control over the types of the parameters, and make it
+   possible to send and to receive binary data without quoting.
+  </para>
+
+  <para>
+   The string <literal>NULL</literal> has no special meaning here: there is no way to pass
+   a null value.  Use <function>pg_exec</function> for that.
+  </para>
+
+  <para>
+   These commands are known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of the connection on which to execute the command.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>commandString</parameter></term>
+    <listitem>
+     <para>
+      The SQL command to execute, with <literal>$1</literal>, <literal>$2</literal> and so on in
+      the places of the parameters.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>resultFormats</parameter></term>
+    <listitem>
+     <para>
+      The format of the results: <literal>TEXT</literal> or <literal>BINARY</literal>, or just the
+      first letter of these.  An empty string means text.  A list with the formats
+      of each column is accepted too, but all of them must be the same.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>argFormats</parameter></term>
+    <listitem>
+     <para>
+      The format of the parameters: one for all of them, or a list with one for
+      each.  An empty string means text.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>argTypes</parameter></term>
+    <listitem>
+     <para>
+      A list with the object ID of the data type of each parameter, or an empty
+      list.  Zero leaves it to the server to figure out the type.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>args</parameter></term>
+    <listitem>
+     <para>
+      The values of the parameters.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   <function>pg_exec_params</function> returns a result handle, <function>pg_sendquery_params</function>
+   returns nothing: use <function>pg_getresult</function> to obtain the results.  A Tcl error
+   is returned, if the command could not be sent.
+  </para>
+
+  <para>
+   The commands of <function>pg_result</function> return the columns of a binary result as
+   byte arrays, to be used with <literal>binary scan</literal>, for example.
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGRESULTCALLBACK">
+ <refmeta>
+  <refentrytitle>pg_result_callback</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_result_callback</refname>
+  <refpurpose>set a callback for the results of asynchronous commands</refpurpose>
+  <indexterm ID="IX-PGTCL-PGRESULTCALLBACK-2"><primary>pg_result_callback</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_result_callback <parameter>conn</parameter> <optional role="tcl"><parameter>callbackCommand</parameter></optional>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   <function>pg_result_callback</function> arranges for a Tcl command to be evaluated from the
+   event loop, once the result of an asynchronous command is ready, so there is no
+   need to call <function>pg_isbusy</function> repeatedly.  Without
+   <parameter>callbackCommand</parameter> any existing callback is removed.
+  </para>
+
+  <para>
+   Set the callback first, and then use <function>pg_sendquery</function>,
+   <function>pg_sendquery_prepared</function>, or <function>pg_sendquery_params</function>.  The callback
+   should call <function>pg_getresult</function>, until that returns an empty string.
+   Only the first result is known to be ready, when the callback is evaluated.  If the
+   command has several statements, check <function>pg_isbusy</function> before each
+   further <function>pg_getresult</function>: as long as it returns 1, the latter would
+   block the event loop, so try again later, for example with <function>after</function>.
+  </para>
+
+  <para>
+   The callback is removed when it is about to be evaluated, by
+   <function>pg_getresult</function>, by <function>pg_cancelrequest</function>, and with the connection.
+   While it is set, commands waiting for their result, such as
+   <function>pg_exec</function>, return an error.
+  </para>
+
+  <para>
+   The callback is not evaluated, if the connection is lost: see
+   <function>pg_on_connection_loss</function> for that.
+  </para>
+
+  <para>
+   This command is known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of the connection.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>callbackCommand</parameter></term>
+    <listitem>
+     <para>
+      The command to evaluate at the global level.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   None.
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGNOTICEHANDLER">
+ <refmeta>
+  <refentrytitle>pg_notice_handler</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_notice_handler</refname>
+  <refpurpose>get or set the command to process notices and warnings from the server</refpurpose>
+  <indexterm ID="IX-PGTCL-PGNOTICEHANDLER-2"><primary>pg_notice_handler</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_notice_handler <parameter>conn</parameter> <optional role="tcl"><parameter>command</parameter></optional>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   The server may send notices and warnings while executing a command.  They do
+   not affect the result of the command, and are printed to the standard error by
+   default.  <function>pg_notice_handler</function> makes it possible to process them in a
+   different way.
+  </para>
+
+  <para>
+   Errors in the handler are ignored.  The handler must not use the connection,
+   because that is still busy with the command causing the message.
+  </para>
+
+  <para>
+   Do not confuse these messages with the notifications sent by the SQL command
+   <literal>NOTIFY</literal>: see <function>pg_listen</function> for those.
+  </para>
+
+  <para>
+   This command is known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of the connection.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>command</parameter></term>
+    <listitem>
+     <para>
+      The command to evaluate at the global level with the text of the message
+      appended as the last argument.  With an empty string the messages are ignored.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   The handler used so far, which is <literal>puts -nonewline stderr</literal> by default.
+  </para>
+ </refsect1>
+</refentry>
+
+<refentry ID="PGTCL-PGLOLSEEK64">
+ <refmeta>
+  <refentrytitle>pg_lo_lseek64</refentrytitle>
+ </refmeta>
+
+ <refnamediv>
+  <refname>pg_lo_lseek64</refname>
+  <refname>pg_lo_tell64</refname>
+  <refname>pg_lo_truncate64</refname>
+  <refpurpose>seek in and truncate large objects beyond 2 GB</refpurpose>
+  <indexterm ID="IX-PGTCL-PGLOLSEEK64-2"><primary>pg_lo_lseek64</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGLOLSEEK64-3"><primary>pg_lo_tell64</primary></indexterm>
+  <indexterm ID="IX-PGTCL-PGLOLSEEK64-4"><primary>pg_lo_truncate64</primary></indexterm>
+ </refnamediv>
+
+ <refsynopsisdiv>
+<synopsis>
+pg_lo_lseek64 <parameter>conn</parameter> <parameter>descriptor</parameter> <parameter>offset</parameter> <parameter>whence</parameter>
+pg_lo_tell64 <parameter>conn</parameter> <parameter>descriptor</parameter>
+pg_lo_truncate64 <parameter>conn</parameter> <parameter>descriptor</parameter> <parameter>length</parameter>
+</synopsis>
+ </refsynopsisdiv>
+
+ <refsect1>
+  <title>Description</title>
+
+  <para>
+   These commands work like <function>pg_lo_lseek</function>, <function>pg_lo_tell</function>, and
+   <function>pg_lo_truncate</function>, but are not limited to offsets below 2 GB.  Contrary to
+   those, they return a Tcl error in case of a failure.
+  </para>
+
+  <para>
+   They need version 9.3 or later of both the server and <application>libpq</application>.
+  </para>
+
+  <para>
+   These commands are known from PGTCL-NG.
+  </para>
+ </refsect1>
+
+ <refsect1>
+  <title>Arguments</title>
+
+  <variablelist>
+   <varlistentry>
+    <term><parameter>conn</parameter></term>
+    <listitem>
+     <para>
+      The handle of a connection to the database in which the large object exists.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>descriptor</parameter></term>
+    <listitem>
+     <para>
+      A descriptor for the large object from <function>pg_lo_open</function>.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>offset</parameter></term>
+    <listitem>
+     <para>
+      A zero-based offset in bytes.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>whence</parameter></term>
+    <listitem>
+     <para>
+      <literal>SEEK_SET</literal>, <literal>SEEK_CUR</literal>, or <literal>SEEK_END</literal> to seek from the
+      start, the current position, or the end of the object.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><parameter>length</parameter></term>
+    <listitem>
+     <para>
+      The new length of the object in bytes.
+     </para>
+    </listitem>
+   </varlistentry>
+  </variablelist>
+ </refsect1>
+
+ <refsect1>
+  <title>Return Value</title>
+
+  <para>
+   <function>pg_lo_lseek64</function> and <function>pg_lo_tell64</function> return the current position,
+   <function>pg_lo_truncate64</function> returns zero.
+  </para>
+ </refsect1>
 </refentry>
 
 <refentry ID="PGTCL-PGGETCONNECTIONID">

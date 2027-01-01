@@ -40,8 +40,6 @@ static int expand_parameters(Tcl_Interp *interp, const char *queryString,
 
 static int build_param_array(Tcl_Interp *interp, int nParams, Tcl_Obj *const objv[], const char ***paramValuesPtr, const char **bufferPtr);
 
-static void report_connection_error(Tcl_Interp *interp, PGconn *conn);
-
 static Tcl_Encoding utf8encoding = NULL;
 
 /*
@@ -105,36 +103,6 @@ char *makeUTFString(Tcl_Interp *interp, const char *externalString, int length)
 	return UTFString;
 }
 
-// helper function, converts an external string to Tcl UTF and passes it to Tcl_SetVar2
-const char *UTF_SetVar2(Tcl_Interp *interp, const char *name1, const char *name2, const char *newValue, int flags)
-{
-	char *UTFnewValue = makeUTFString(interp, newValue, -1);
-
-	if(!UTFnewValue) return NULL;
-
-	const char *code = Tcl_SetVar2(interp, name1, name2, newValue, flags);
-
-	ckfree(UTFnewValue);
-
-	return code;
-}
-
-
-// helper function, converts an external string to Tcl UTF, creates an Object, and passes it to Tcl_ObjSetVar2
-// Not quite compatible with Tcl_ObjSetVar2
-Tcl_Obj *UTF_ObjSetVar2(Tcl_Interp *interp, Tcl_Obj *part1ptr, Tcl_Obj *part2ptr, const char *newValue, int flags)
-{
-	char *UTFnewValue = makeUTFString(interp, newValue, -1);
-
-	if(!UTFnewValue) return NULL;
-
-	Tcl_Obj *resultPtr = Tcl_ObjSetVar2(interp, part1ptr, part2ptr, Tcl_NewStringObj(UTFnewValue, -1), flags);
-
-	ckfree(UTFnewValue);
-
-	return resultPtr;
-}
-
 /*
  * PGgetvalue()
  *
@@ -171,6 +139,46 @@ PGgetvalue ( PGresult *result, char *nullString, int tupno, int fieldNumber )
 
 	/* string is not empty */
 	return string;
+}
+
+/*
+ * get_value_obj()
+ *
+ * The same as an object, or NULL after an error.  Binary values are only
+ * left alone in the results of the queries, which asked for that, see
+ * pg_exec_params.  All others are treated as text regardless of the format.
+ */
+static Tcl_Obj *
+get_value_obj(Tcl_Interp *interp, PGresult *result, Pg_resultid *resultid, int tupno, int fieldNumber)
+{
+	char *string;
+	Tcl_Obj *valueObj;
+
+	if (resultid->binary && PQfformat(result, fieldNumber) == 1
+		&& !PQgetisnull(result, tupno, fieldNumber))
+		return Tcl_NewByteArrayObj(
+			(unsigned char *)PQgetvalue(result, tupno, fieldNumber),
+			PQgetlength(result, tupno, fieldNumber));
+
+	string = makeUTFString(interp, PGgetvalue(result, resultid->nullValueString, tupno, fieldNumber), -1);
+	if (!string) return NULL;
+
+	valueObj = Tcl_NewStringObj(string, -1);
+	ckfree(string);
+	return valueObj;
+}
+
+/* Set an element of an array to a value of the result */
+static int
+set_value(Tcl_Interp *interp, const char *arrayName, const char *elementName,
+	PGresult *result, Pg_resultid *resultid, int tupno, int fieldNumber)
+{
+	Tcl_Obj *valueObj = get_value_obj(interp, result, resultid, tupno, fieldNumber);
+
+	if (!valueObj) return TCL_ERROR;
+	if (Tcl_SetVar2Ex(interp, arrayName, elementName, valueObj, TCL_LEAVE_ERR_MSG) == NULL)
+		return TCL_ERROR;
+	return TCL_OK;
 }
 
 /**********************************
@@ -829,7 +837,7 @@ Pg_exec(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
  * report_connection_error
  Generate a proper Tcl errorCode and return error meaage from an error during a request
  */
-static void report_connection_error(Tcl_Interp *interp, PGconn *conn)
+void report_connection_error(Tcl_Interp *interp, PGconn *conn)
 {
 	char *errString = "";
 
@@ -969,7 +977,7 @@ Pg_exec_prepared(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const 
  */
 
 int
-Pg_result_foreach(Tcl_Interp *interp, PGresult *result, Tcl_Obj *arrayNameObj, Tcl_Obj *code)
+Pg_result_foreach(Tcl_Interp *interp, PGresult *result, Pg_resultid *resultid, Tcl_Obj *arrayNameObj, Tcl_Obj *code)
 {
     int retval = TCL_OK;
     int tupno;
@@ -997,7 +1005,7 @@ Pg_result_foreach(Tcl_Interp *interp, PGresult *result, Tcl_Obj *arrayNameObj, T
 			continue;
 		    }
 
-		    if (UTF_SetVar2(interp, arrayName, columnName, PQgetvalue (result, tupno, column), (TCL_LEAVE_ERR_MSG)) == NULL) 
+		    if (set_value(interp, arrayName, columnName, result, resultid, tupno, column) != TCL_OK)
 		    {
 			return TCL_ERROR;
 		    }
@@ -1024,6 +1032,65 @@ Pg_result_foreach(Tcl_Interp *interp, PGresult *result, Tcl_Obj *arrayNameObj, T
 	    }
     }
     return retval;
+}
+
+/**********************************
+ * error_field_code
+ *
+ * Find the part of an error message by its name, or return 0.  The names are
+ * those of the PG_DIAG_ constants without the prefix, with or without
+ * MESSAGE_, STATEMENT_ and SOURCE_, in any case.  A single character is
+ * the value of the constant, where the case does matter.
+ **********************************/
+static int
+error_field_code(const char *name)
+{
+	static const struct
+	{
+		const char *name;
+		int			code;
+	}			fields[] = {
+		{"SEVERITY", PG_DIAG_SEVERITY},
+		{"SQLSTATE", PG_DIAG_SQLSTATE},
+		{"MESSAGE_PRIMARY", PG_DIAG_MESSAGE_PRIMARY},
+		{"PRIMARY", PG_DIAG_MESSAGE_PRIMARY},
+		{"MESSAGE_DETAIL", PG_DIAG_MESSAGE_DETAIL},
+		{"DETAIL", PG_DIAG_MESSAGE_DETAIL},
+		{"MESSAGE_HINT", PG_DIAG_MESSAGE_HINT},
+		{"HINT", PG_DIAG_MESSAGE_HINT},
+		{"STATEMENT_POSITION", PG_DIAG_STATEMENT_POSITION},
+		{"POSITION", PG_DIAG_STATEMENT_POSITION},
+		{"INTERNAL_POSITION", PG_DIAG_INTERNAL_POSITION},
+		{"INTERNAL_QUERY", PG_DIAG_INTERNAL_QUERY},
+		{"CONTEXT", PG_DIAG_CONTEXT},
+		{"SOURCE_FILE", PG_DIAG_SOURCE_FILE},
+		{"FILE", PG_DIAG_SOURCE_FILE},
+		{"SOURCE_LINE", PG_DIAG_SOURCE_LINE},
+		{"LINE", PG_DIAG_SOURCE_LINE},
+		{"SOURCE_FUNCTION", PG_DIAG_SOURCE_FUNCTION},
+		{"FUNCTION", PG_DIAG_SOURCE_FUNCTION},
+#ifdef PG_DIAG_SCHEMA_NAME /* PostgreSQL 9.3 */
+		{"SCHEMA_NAME", PG_DIAG_SCHEMA_NAME},
+		{"TABLE_NAME", PG_DIAG_TABLE_NAME},
+		{"COLUMN_NAME", PG_DIAG_COLUMN_NAME},
+		{"DATATYPE_NAME", PG_DIAG_DATATYPE_NAME},
+		{"CONSTRAINT_NAME", PG_DIAG_CONSTRAINT_NAME},
+#endif
+		{NULL, 0}
+	};
+	int			i;
+
+	for (i = 0; fields[i].name != NULL; i++)
+	{
+		if (name[0] != '\0' && name[1] == '\0')
+		{
+			if (fields[i].code == name[0])
+				break;
+		}
+		else if (Tcl_StringCaseMatch(name, fields[i].name, 1))
+			break;
+	}
+	return fields[i].code;
 }
 
 /**********************************
@@ -1097,6 +1164,25 @@ Pg_result_foreach(Tcl_Interp *interp, PGresult *result, Tcl_Obj *arrayNameObj, T
 	-null_value_string	Set the value returned for fields that are null
 		                (defaults to connection setting, default "")
 
+	-cmdStatus	the status line of the command, such as "INSERT 0 1"
+
+	-errorField ?fieldName?
+		returns a part of the error message, or all of it. Contrary to
+		-error, the names used by libpq are recognized too, and unknown
+		ones are not an error
+
+	-getNull tupleNumber
+		returns a list with 1 for each null value of the tuple, and 0 for
+		each other value
+
+	-lxAttributes
+		returns a list of the {name type len mod format table column}
+		entries of the tuple attributes
+
+	-numParams	the number of parameters of a prepared statement
+
+	-paramTypes	returns a list of the types of these parameters
+
  **********************************/
 int
 Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
@@ -1125,7 +1211,9 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 		"-status", "-error", "-foreach", "-conn", "-oid",
 		"-numTuples", "-cmdTuples", "-numAttrs", "-assign", "-assignbyidx",
 		"-getTuple", "-tupleArray", "-tupleArrayWithoutNulls", "-attributes", "-lAttributes",
-		"-clear", "-list", "-llist", "-dict", "-null_value_string", (char *)NULL
+		"-clear", "-list", "-llist", "-dict", "-null_value_string",
+		"-cmdStatus", "-errorField", "-getNull", "-lxAttributes",
+		"-numParams", "-paramTypes", (char *)NULL
 	};
 
 	enum options
@@ -1133,7 +1221,9 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 		OPT_STATUS, OPT_ERROR, OPT_FOREACH, OPT_CONN, OPT_OID,
 		OPT_NUMTUPLES, OPT_CMDTUPLES, OPT_NUMATTRS, OPT_ASSIGN, OPT_ASSIGNBYIDX,
 		OPT_GETTUPLE, OPT_TUPLEARRAY, OPT_TUPLEARRAY_WITHOUT_NULLS, OPT_ATTRIBUTES, OPT_LATTRIBUTES,
-		OPT_CLEAR, OPT_LIST, OPT_LLIST, OPT_DICT, OPT_NULL_VALUE_STRING
+		OPT_CLEAR, OPT_LIST, OPT_LLIST, OPT_DICT, OPT_NULL_VALUE_STRING,
+		OPT_CMDSTATUS, OPT_ERRORFIELD, OPT_GETNULL, OPT_LXATTRIBUTES,
+		OPT_NUMPARAMS, OPT_PARAMTYPES
 	};
 
 	static const char *errorOptions[] = {
@@ -1236,7 +1326,7 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				    return TCL_ERROR;
 			    }
 
-			    int resultStatus =  Pg_result_foreach(interp, result, objv[3], objv[4]);
+			    int resultStatus =  Pg_result_foreach(interp, result, resultid, objv[3], objv[4]);
 			    if(resultStatus != TCL_OK) {
 				if(PgCheckConnectionState(resultid->connid) != TCL_OK) {
 					report_connection_error(interp, resultid->connid->conn);
@@ -1348,14 +1438,16 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 						 * string conversion.
 						 */
 						fieldNameObj = Tcl_NewObj ();
+						Tcl_IncrRefCount(fieldNameObj);
 						Tcl_SetIntObj(fieldNameObj, tupno);
 						Tcl_AppendToObj(fieldNameObj, ",", 1);
 						Tcl_AppendToObj(fieldNameObj, PQfname(result, i), -1);
 
-						if (UTF_ObjSetVar2(interp, arrVarObj, fieldNameObj, PGgetvalue(result, resultid->nullValueString, tupno, i), TCL_LEAVE_ERR_MSG) == NULL) {
+						if (set_value(interp, Tcl_GetString(arrVarObj), Tcl_GetString(fieldNameObj), result, resultid, tupno, i) != TCL_OK) {
 							Tcl_DecrRefCount (fieldNameObj);
 							return TCL_ERROR;
 						}
+						Tcl_DecrRefCount(fieldNameObj);
 					}
 				}
 				return TCL_OK;
@@ -1387,32 +1479,35 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				 */
 				for (tupno = 0; tupno < PQntuples(result); tupno++)
 				{
-					const char *field0 = makeUTFString(interp, PGgetvalue(result, resultid->nullValueString, tupno, 0), -1);
+					Tcl_Obj    *field0 = get_value_obj(interp, result, resultid, tupno, 0);
+
+					if (field0 == NULL)
+						return TCL_ERROR;
+					Tcl_IncrRefCount(field0);
 
 					for (i = 1; i < PQnfields(result); i++)
 					{
 						Tcl_Obj    *fieldNameObj;
 
 						fieldNameObj = Tcl_NewObj ();
-						Tcl_SetStringObj(fieldNameObj, field0, -1);
+						Tcl_IncrRefCount(fieldNameObj);
+						Tcl_AppendObjToObj(fieldNameObj, field0);
 						Tcl_AppendToObj(fieldNameObj, ",", 1);
 						Tcl_AppendToObj(fieldNameObj, PQfname(result, i), -1);
 
 						if (appendstrObj != NULL)
 							Tcl_AppendObjToObj(fieldNameObj, appendstrObj);
 
-						if (UTF_ObjSetVar2(
-							interp, arrVarObj, fieldNameObj,
-							PGgetvalue(result, resultid->nullValueString, tupno, i),
-							TCL_LEAVE_ERR_MSG
-						    ) == NULL)
+						if (set_value(interp, Tcl_GetString(arrVarObj), Tcl_GetString(fieldNameObj),
+							result, resultid, tupno, i) != TCL_OK)
 						{
 							Tcl_DecrRefCount(fieldNameObj);
-							ckfree((void *)field0);
+							Tcl_DecrRefCount(field0);
 							return TCL_ERROR;
 						}
+						Tcl_DecrRefCount(fieldNameObj);
 					}
-					ckfree((void *)field0);
+					Tcl_DecrRefCount(field0);
 				}
 				return TCL_OK;
 			}
@@ -1449,18 +1544,12 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				/* build up a return list, Tcl-object-style */
 				for (i = 0; i < PQnfields(result); i++)
 				{
-					char *value = makeUTFString(
-						interp,
-						PGgetvalue(result, resultid->nullValueString, tupno, i),
-						-1);
+					Tcl_Obj *valueObj = get_value_obj(interp, result, resultid, tupno, i);
 
-					if(!value) return TCL_ERROR;
-
-					Tcl_Obj *valueObj = Tcl_NewStringObj(value, -1);
+					if(!valueObj) return TCL_ERROR;
 
 					if (Tcl_ListObjAppendElement(interp, resultObj, valueObj) == TCL_ERROR) {
 						Tcl_DecrRefCount(valueObj);
-						ckfree(value);
 						return TCL_ERROR;
 					}
 				}
@@ -1499,9 +1588,8 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 					 */
 					for (i = 0; i < PQnfields(result); i++)
 					{
-						if (UTF_SetVar2(interp, arrayName, PQfname(result, i),
-							PGgetvalue(result, resultid->nullValueString, tupno, i),
-							TCL_LEAVE_ERR_MSG) == NULL)
+						if (set_value(interp, arrayName, PQfname(result, i),
+							result, resultid, tupno, i) != TCL_OK)
 						return TCL_ERROR;
 					}
 				} else
@@ -1522,7 +1610,7 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 							}
 						}
 
-						if (UTF_SetVar2(interp, arrayName, PQfname(result, i), string, TCL_LEAVE_ERR_MSG) == NULL)
+						if (set_value(interp, arrayName, PQfname(result, i), result, resultid, tupno, i) != TCL_OK)
 							return TCL_ERROR;
 					}
 				}
@@ -1607,14 +1695,11 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				*/
 				for (i = 0; i < PQnfields(result); i++)
 				{
-					char *fieldString = makeUTFString(interp, PGgetvalue(result, resultid->nullValueString, tupno, i), -1);
-					if(!fieldString) {
+					fieldObj = get_value_obj(interp, result, resultid, tupno, i);
+					if(!fieldObj) {
 						Tcl_DecrRefCount(listObj);
 						return TCL_ERROR;
 					}
-
-					fieldObj = Tcl_NewStringObj(fieldString, -1);
-					ckfree(fieldString);
 
 					if (Tcl_ListObjAppendElement(interp, listObj, fieldObj) != TCL_OK)
 					{
@@ -1654,14 +1739,11 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				*/
 				for (i = 0; i < PQnfields(result); i++)
 				{
-					char *fieldString = makeUTFString(interp, PGgetvalue(result, resultid->nullValueString, tupno, i), -1);
-					if(!fieldString) {
+					fieldObj = get_value_obj(interp, result, resultid, tupno, i);
+					if(!fieldObj) {
 						Tcl_DecrRefCount(listObj);
 						return TCL_ERROR;
 					}
-
-					fieldObj = Tcl_NewStringObj(fieldString, -1);
-					ckfree(fieldString);
 	
 					if (Tcl_ListObjAppendElement(interp, subListObj, fieldObj) != TCL_OK)
 					{
@@ -1707,14 +1789,11 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				*/
 				for (i = 0; i < PQnfields(result); i++)
 				{
-					char *fieldString = makeUTFString(interp, PGgetvalue(result, resultid->nullValueString, tupno, i), -1);
-					if(!fieldString) {
+					fieldObj = get_value_obj(interp, result, resultid, tupno, i);
+					if(!fieldObj) {
 						Tcl_DecrRefCount(listObj);
 						return TCL_ERROR;
 					}
-
-					fieldObj = Tcl_NewStringObj(fieldString, -1);
-					ckfree(fieldString);
 	
 					fieldNameObj = Tcl_NewStringObj(PQfname(result, i), -1);
 	
@@ -1777,6 +1856,126 @@ Pg_result(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[])
 				return TCL_OK;
 			}
 
+		/* The options below are known from PGTCL-NG */
+		case OPT_CMDSTATUS:
+			{
+				if (objc != 3)
+				{
+					Tcl_WrongNumArgs(interp, 3, objv, "");
+					return TCL_ERROR;
+				}
+
+				Tcl_SetObjResult(interp, Tcl_NewStringObj(PQcmdStatus(result), -1));
+				return TCL_OK;
+			}
+
+		case OPT_ERRORFIELD:
+			{
+				int fieldCode;
+				const char *field = NULL;
+
+				if (objc > 4)
+				{
+					Tcl_WrongNumArgs(interp, 3, objv, "?fieldName?");
+					return TCL_ERROR;
+				}
+
+				if (objc == 3)
+					field = PQresultErrorMessage(result);
+				else if ((fieldCode = error_field_code(Tcl_GetString(objv[3]))) != 0)
+					field = PQresultErrorField(result, fieldCode);
+
+				/* Unknown and missing fields are empty */
+				if (field != NULL)
+				{
+					char *string = makeUTFString(interp, field, -1);
+
+					if (!string) return TCL_ERROR;
+					Tcl_SetObjResult(interp, Tcl_NewStringObj(string, -1));
+					ckfree(string);
+				}
+				return TCL_OK;
+			}
+
+		case OPT_GETNULL:
+			{
+				if (objc != 4)
+				{
+					Tcl_WrongNumArgs(interp, 3, objv, "tuple_number");
+					return TCL_ERROR;
+				}
+
+				if (Tcl_GetIntFromObj(interp, objv[3], &tupno) == TCL_ERROR)
+					return TCL_ERROR;
+
+				if (tupno < 0 || tupno >= PQntuples(result))
+				{
+					Tcl_SetResult(interp, "argument to getNull cannot exceed number of tuples - 1", TCL_STATIC);
+					return TCL_ERROR;
+				}
+
+				listObj = Tcl_NewListObj(0, NULL);
+				for (i = 0; i < PQnfields(result); i++)
+					Tcl_ListObjAppendElement(interp, listObj,
+						Tcl_NewIntObj(PQgetisnull(result, tupno, i)));
+				Tcl_SetObjResult(interp, listObj);
+				return TCL_OK;
+			}
+
+		case OPT_LXATTRIBUTES:
+			{
+				if (objc != 3)
+				{
+					Tcl_WrongNumArgs(interp, 3, objv, "");
+					return TCL_ERROR;
+				}
+
+				listObj = Tcl_NewListObj(0, NULL);
+				for (i = 0; i < PQnfields(result); i++)
+				{
+					Tcl_Obj *attrs[7];
+
+					attrs[0] = Tcl_NewStringObj(PQfname(result, i), -1);
+					attrs[1] = Tcl_NewWideIntObj(PQftype(result, i));
+					attrs[2] = Tcl_NewIntObj(PQfsize(result, i));
+					attrs[3] = Tcl_NewIntObj(PQfmod(result, i));
+					attrs[4] = Tcl_NewIntObj(PQfformat(result, i));
+					attrs[5] = Tcl_NewWideIntObj(PQftable(result, i));
+					attrs[6] = Tcl_NewIntObj(PQftablecol(result, i));
+					Tcl_ListObjAppendElement(interp, listObj, Tcl_NewListObj(7, attrs));
+				}
+				Tcl_SetObjResult(interp, listObj);
+				return TCL_OK;
+			}
+
+		case OPT_NUMPARAMS:
+			{
+				if (objc != 3)
+				{
+					Tcl_WrongNumArgs(interp, 3, objv, "");
+					return TCL_ERROR;
+				}
+
+				Tcl_SetObjResult(interp, Tcl_NewIntObj(PQnparams(result)));
+				return TCL_OK;
+			}
+
+		case OPT_PARAMTYPES:
+			{
+				if (objc != 3)
+				{
+					Tcl_WrongNumArgs(interp, 3, objv, "");
+					return TCL_ERROR;
+				}
+
+				listObj = Tcl_NewListObj(0, NULL);
+				for (i = 0; i < PQnparams(result); i++)
+					Tcl_ListObjAppendElement(interp, listObj,
+						Tcl_NewWideIntObj(PQparamtype(result, i)));
+				Tcl_SetObjResult(interp, listObj);
+				return TCL_OK;
+			}
+
 		default:
 			{
 				Tcl_SetObjResult(interp, Tcl_NewStringObj("Invalid option\n", -1));
@@ -1806,6 +2005,12 @@ Pg_result_errReturn:
 					 "\t-clear\n",
 					 "\t-dict\n",
 					 "\t-null_value_string ?nullValueString?\n",
+					 "\t-cmdStatus\n",
+					 "\t-errorField ?fieldName?\n",
+					 "\t-getNull tupleNumber\n",
+					 "\t-lxAttributes\n",
+					 "\t-numParams\n",
+					 "\t-paramTypes\n",
 					 (char *)NULL);
         Tcl_SetObjResult(interp, tresult);
 	return TCL_ERROR;
@@ -3710,12 +3915,6 @@ Pg_sendquery(ClientData cData, Tcl_Interp *interp, int objc,
 	    return TCL_ERROR;
 	}
 
-        if (connid->callbackPtr || connid->callbackInterp)
-        {
-            Tcl_SetResult(interp, "Attempt to query while waiting for callback", TCL_STATIC);
-	    return TCL_ERROR;
-        }
-
 	/* extra params will substitute for $1, $2, etc, in the statement */
 	/* objc must be 3 or greater at this point */
 	nParams = objc - index;
@@ -3781,6 +3980,8 @@ Pg_sendquery(ClientData cData, Tcl_Interp *interp, int objc,
 	    paramsBuffer = NULL;
 	}
 	connid->sql_count++;
+	if (status)
+	    connid->binaryPending = 0;
 
 	/* Transfer any notify events from libpq to Tcl event queue. */
 	PgNotifyTransferEvents(connid);
@@ -3875,6 +4076,8 @@ Pg_sendquery_prepared(ClientData cData, Tcl_Interp *interp, int objc, Tcl_Obj *c
 
 	status = PQsendQueryPrepared(conn, statementNameString, nParams, paramValues, NULL, NULL, 1);
 	connid->sql_count++;
+	if (status)
+	    connid->binaryPending = 0;
 
 	if (paramValues != (const char **)NULL) {
 	    ckfree ((void *)paramValues);
@@ -3976,16 +4179,8 @@ Pg_getresult(ClientData cData, Tcl_Interp *interp, int objc,
 	if (conn == NULL)
 		return TCL_ERROR;
 
-        if (connid->callbackPtr || connid->callbackInterp)
-        {
-           /* Cancel any callback script: the user lost patience */
-
-           Tcl_DecrRefCount(connid->callbackPtr);
-           Tcl_Release((ClientData) connid->callbackInterp);
-
-           connid->callbackPtr=NULL;
-           connid->callbackInterp=NULL;
-        }
+        /* Cancel any callback script: the user lost patience */
+        PgClearResultCallback(connid);
 
 
 	result = PQgetResult(conn);
@@ -4001,6 +4196,8 @@ Pg_getresult(ClientData cData, Tcl_Interp *interp, int objc,
 			PQclear(result);
 			return TCL_ERROR;
 		}
+
+		connid->resultids[rId]->binary = connid->binaryPending;
 
 		ExecStatusType rStat = PQresultStatus(result);
 
@@ -4079,7 +4276,9 @@ Pg_getdata(ClientData cData, Tcl_Interp *interp, int objc,
 		PQclear(result);
 	        return TCL_ERROR;
 	    }
-    
+
+            connid->resultids[rId]->binary = connid->binaryPending;
+
             ExecStatusType rStat = PQresultStatus(result);
 
 	    // Reconnect if the connection is bad.
@@ -4185,6 +4384,9 @@ Pg_isbusy(ClientData cData, Tcl_Interp *interp, int objc,
 		report_connection_error(interp, conn);
 		return TCL_ERROR;
 	}
+
+	/* The socket may have nothing else to trigger the callback */
+	PgResultTransferEvent(connid);
 
 	Tcl_SetObjResult(interp, Tcl_NewIntObj(PQisBusy(conn)));
 	return TCL_OK;
@@ -4331,15 +4533,7 @@ Pg_cancelrequest(ClientData cData, Tcl_Interp *interp, int objc,
         * Clear any async result callback, if present.
         */
 
-        if (connid->callbackPtr)    {
-           Tcl_DecrRefCount(connid->callbackPtr);
-           connid->callbackPtr = NULL;
-        }
-
-        if (connid->callbackInterp) {
-           Tcl_Release((ClientData) connid->callbackInterp);
-           connid->callbackInterp = NULL;
-        }
+        PgClearResultCallback(connid);
 
 
 	if (PQrequestCancel(conn) == 0)
@@ -5365,11 +5559,7 @@ Pg_sql(ClientData cData, Tcl_Interp *interp, int objc,
         /* Start the notify event source if it isn't already running */
         PgStartNotifyEventSource(connid);
 
-        connid->callbackPtr= objv[callback];
-        connid->callbackInterp= interp;
-
-        Tcl_IncrRefCount(objv[callback]);
-        Tcl_Preserve((ClientData) interp);
+        PgSetResultCallback(connid, interp, objv[callback]);
 
         /* 
          *  invoke function based on type 
@@ -5387,6 +5577,8 @@ Pg_sql(ClientData cData, Tcl_Interp *interp, int objc,
              ckfree ((void *)paramValues);
 */
          }
+        if (iResult)
+            connid->binaryPending = 0;
     } else {
 
         if (prepared) {

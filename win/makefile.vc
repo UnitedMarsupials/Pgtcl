@@ -25,6 +25,7 @@ LIBDIR = ..
 PRJ_OBJS = \
 	$(TMP_DIR)\pgtclId.obj \
     $(TMP_DIR)\pgtclCmds.obj \
+    $(TMP_DIR)\pgtclNgCmds.obj \
 	$(TMP_DIR)\pgtcl.obj \
     $(TMP_DIR)\tokenize.obj
 
