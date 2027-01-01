@@ -178,10 +178,30 @@ PgGetHandleProc(ClientData instanceData, int direction,
 	return TCL_ERROR;
 }
 
+#if TCL_MAJOR_VERSION >= 9
+/*
+ * Tcl 9 only calls the close2 procedure. Closing just one direction of a
+ * connection remains impossible: Tcl tries that first even when closing
+ * both, so do not leave an error message.
+ */
+static int
+PgClose2Proc(DRIVER_DEL_PROTO, int flags)
+{
+	if (flags & (TCL_CLOSE_READ | TCL_CLOSE_WRITE))
+		return EINVAL;
+	return PgDelConnectionId(cData, interp);
+}
+#endif
+
 Tcl_ChannelType Pg_ConnType = {
     "pgsql",             /* channel type */
+#if TCL_MAJOR_VERSION >= 9
+    TCL_CHANNEL_VERSION_5,
+    NULL,                /* closeproc, no longer used */
+#else
     NULL,                /* blockmodeproc */
     PgDelConnectionId,   /* closeproc */
+#endif
     PgInputProc,         /* inputproc */
     PgOutputProc,        /* outputproc */
     NULL,                /* SeekProc, Not used */
@@ -189,7 +209,11 @@ Tcl_ChannelType Pg_ConnType = {
     NULL,                /* GetOptionProc, Not used */
     PgWatchProc,         /* WatchProc, must be defined */
     PgGetHandleProc,     /* GetHandleProc, must be defined */
+#if TCL_MAJOR_VERSION >= 9
+    PgClose2Proc,        /* Close2Proc */
+#else
     NULL,                /* Close2Proc, Not used */
+#endif
     NULL,                /* blockModeProc, Not used */
     NULL,                /* flushProc */
     NULL,                /* handlerProc */
