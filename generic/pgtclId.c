@@ -32,6 +32,11 @@ static int
 PgEndCopy(Pg_ConnectionId * connid, int *errorCodePtr, int writing)
 {
 	connid->res_copyStatus = RES_COPY_NONE;
+	if (connid->copyBuf != NULL)
+	{
+		PQfreemem(connid->copyBuf);
+		connid->copyBuf = NULL;
+	}
 	if (writing && PQputCopyEnd(connid->conn, NULL) != 1)
 	{
 		PQclear(connid->results[connid->res_copy]);
@@ -74,41 +79,37 @@ PgInputProc(DRIVER_INPUT_PROTO)
 		return -1;
 	}
 
-	/*
-	 * Read any newly arrived data into libpq's buffer, thereby clearing
-	 * the socket's read-ready condition.
-	 */
-	if (!PQconsumeInput(conn))
+	/* Is there anything left of a row, which was too big for Tcl's buffer? */
+	if (connid->copyBuf == NULL)
 	{
-		*errorCodePtr = EIO;
-		PgCheckConnectionState(connid);
-		return -1;
+		/*
+		 * Wait for the next row: returning zero would mean the end of
+		 * the data to Tcl.
+		 */
+		switch(avail = PQgetCopyData(conn, &bufPtr, 0)) {
+		  case -2: {
+			*errorCodePtr = EIO;
+			PgCheckConnectionState(connid);
+			return -1;
+		  }
+		  case -1: {
+			// PgEndCopy calls PgCheckConnectionState if needed.
+			return PgEndCopy(connid, errorCodePtr, 0);
+		  }
+		}
+		connid->copyBuf = connid->copyBufNext = bufPtr;
+		connid->copyBufLeft = avail;
 	}
 
-	/* Move data from libpq's buffer to Tcl's. */
-
-	switch(avail = PQgetCopyData(conn, &bufPtr, bufSize)) {
-	  case -2: {
-		*errorCodePtr = EIO;
-		PgCheckConnectionState(connid);
-		return -1;
-	  }
-	  case -1: {
-		// PgEndCopy calls PgCheckConnectionState if needed.
-		return PgEndCopy(connid, errorCodePtr, 0);
-	  }
-	}
-
-	/* Should never happen */
-	if(avail < 0) {
-		*errorCodePtr = EIO;
-		PgCheckConnectionState(connid);
-		return -1;
-	}
-
-	if(bufPtr) {
-		memcpy (buf, bufPtr, avail);
-		PQfreemem(bufPtr);
+	/* Move no more, than fits */
+	avail = connid->copyBufLeft < bufSize ? connid->copyBufLeft : bufSize;
+	memcpy(buf, connid->copyBufNext, avail);
+	connid->copyBufNext += avail;
+	connid->copyBufLeft -= avail;
+	if (connid->copyBufLeft == 0)
+	{
+		PQfreemem(connid->copyBuf);
+		connid->copyBuf = NULL;
 	}
 
 	return avail;
@@ -218,6 +219,7 @@ PgSetConnectionId(Tcl_Interp *interp, PGconn *conn, char *chandle)
 	connid->res_hardmax = RES_HARD_MAX;
 	connid->res_copy = -1;
 	connid->res_copyStatus = RES_COPY_NONE;
+	connid->copyBuf = NULL;
 	connid->results = (PGresult **)ckalloc(sizeof(PGresult *) * RES_START);
 	connid->resultids = (Pg_resultid **)ckalloc(sizeof(Pg_resultid *) * RES_START);
         connid->callbackPtr = (Tcl_Obj *) NULL;
@@ -801,6 +803,9 @@ PgDelConnectionId(DRIVER_DEL_PROTO)
 
 	/* Check if the connection has been broken in the background */
 	allow_unregister = PQsocket(connid->conn) >= 0;
+
+	if (connid->copyBuf != NULL)
+		PQfreemem(connid->copyBuf);
 
 	/* Close the libpq connection too */
 	PQfinish(connid->conn);
